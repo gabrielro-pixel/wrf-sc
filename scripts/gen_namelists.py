@@ -89,7 +89,7 @@ wrf_txt = f"""&time_control
  max_dom                             = 2,
  e_we                                = {e_we1}, {e_we2},
  e_sn                                = {e_sn1}, {e_sn2},
- e_vert                              = 35, 35,
+ e_vert                              = 40, 40,
  p_top_requested                     = 5000,
  num_metgrid_levels                  = {num_met_levels},
  num_metgrid_soil_levels             = {num_soil_levels},
@@ -101,7 +101,7 @@ wrf_txt = f"""&time_control
  j_parent_start                      = 1, {j_start},
  parent_grid_ratio                   = 1, 3,
  parent_time_step_ratio              = 1, 3,
- feedback                            = 1,
+ feedback                            = 0,
  smooth_option                       = 0,
 /
 
@@ -111,12 +111,12 @@ wrf_txt = f"""&time_control
  ra_lw_physics                       = 4, 4,
  ra_sw_physics                       = 4, 4,
  radt                                = 15, 15,
- sf_sfclay_physics                   = 1, 1,
+ sf_sfclay_physics                   = 5, 5,
  sf_surface_physics                  = 2, 2,
- bl_pbl_physics                      = 1, 1,
+ bl_pbl_physics                      = 5, 5,
  bldt                                = 0, 0,
- cu_physics                          = 1, 0,
- cudt                                = 5, 0,
+ cu_physics                          = 3, 0,
+ cudt                                = 0, 0,
  num_soil_layers                     = 4,
 /
 
@@ -154,4 +154,4 @@ with open(out_wps, "w") as f:
     f.write(wps_txt)
 with open(out_wrf, "w") as f:
     f.write(wrf_txt)
-print(f"Namelists gerados: {res_mode}, {run_hours}h, {s0} -> {s1}, met_levels={num_met_levels}")
+print(f"Namelists gerados (MYNN 2.5 + GF + 40 niveis): {res_mode}, {run_hours}h, {s0} -> {s1}")
