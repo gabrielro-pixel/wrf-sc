@@ -285,6 +285,13 @@ def main():
 
     jobs = [(i, arqs[i], arqs[i - 1] if i > 0 else None, out_dir, res_label, dt_ini_brt) for i in range(len(arqs))]
     resultados = []
+    for feat in (
+        cfeature.LAND.with_scale("10m"),
+        cfeature.OCEAN.with_scale("10m"),
+        cfeature.COASTLINE.with_scale("10m"),
+        cfeature.NaturalEarthFeature("cultural", "admin_1_states_provinces_lines", "10m", facecolor="none"),
+    ):
+        list(feat.geometries())
     with ProcessPoolExecutor(max_workers=4) as ex:
         for res in ex.map(processar_hora, jobs):
             resultados.append(res)
