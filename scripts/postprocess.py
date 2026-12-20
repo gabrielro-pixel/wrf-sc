@@ -258,6 +258,16 @@ def desenhar_base(ax, lons, lats, hgt, landmask, relevo_cor=True):
 
 
 def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_utc):
+    from matplotlib.patches import Circle
+    import matplotlib.patheffects as pe
+
+    BG = "#060912"
+    CARD_BG = "#0f172a"
+    CARD_EC = "#1e293b"
+    TXT = "#f1f5f9"
+    MUTED = "#94a3b8"
+    HALO = [pe.withStroke(linewidth=2.4, foreground=BG)]
+
     p_pa = np.asarray(nc.variables["P"][0, :, iy, ix] + nc.variables["PB"][0, :, iy, ix], dtype=float)
     p_hpa = p_pa / 100.0
     theta = np.asarray(nc.variables["T"][0, :, iy, ix], dtype=float) + 300.0
@@ -281,41 +291,64 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     p_u, T_u, Td_u = p_hpa * units.hPa, t_c * units.degC, td_c * units.degC
     z_u, u_u, v_u = z_agl * units.meter, uk * units.knots, vk * units.knots
 
-    fig = plt.figure(figsize=(13.2, 8.8), dpi=120, facecolor="white")
-    gs = fig.add_gridspec(2, 2, width_ratios=[1.46, 1.14], height_ratios=[0.90, 1.20], wspace=0.14, hspace=0.15)
+    fig = plt.figure(figsize=(13.6, 8.9), dpi=125, facecolor=BG)
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.42, 1.18], height_ratios=[1.02, 1.06], wspace=0.14, hspace=0.14)
 
+    # --- Skew-T estilo SHARPpy escuro ---
     skew = SkewT(fig, rotation=45, subplot=gs[:, 0])
-    skew.plot(p_u, T_u, "#dc2626", linewidth=2.2)
-    skew.plot(p_u, Td_u, "#16a34a", linewidth=2.2)
+    skew.ax.set_facecolor(BG)
+    for sp in skew.ax.spines.values():
+        sp.set_edgecolor("#334155")
+    skew.ax.tick_params(colors="#cbd5e1", labelsize=8.5)
+    skew.ax.grid(True, color="#1e293b", linewidth=0.65, alpha=0.85)
+
+    skew.plot_dry_adiabats(color="#7f1d1d", alpha=0.38, linewidth=0.7)
+    skew.plot_moist_adiabats(color="#14532d", alpha=0.38, linewidth=0.7)
+    skew.plot_mixing_lines(color="#15803d", alpha=0.32, linewidth=0.7, linestyle="--")
+    skew.ax.axvline(0, color="#38bdf8", linestyle="--", linewidth=1.0, alpha=0.78)
+    skew.ax.axvline(-20, color="#60a5fa", linestyle=":", linewidth=1.0, alpha=0.72)
+
+    skew.plot(p_u, T_u, "#ef4444", linewidth=2.3)
+    skew.plot(p_u, Td_u, "#22c55e", linewidth=2.3)
 
     p_fixos = np.array([950, 900, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300, 250, 200, 150], dtype=float)
     p_sel = p_fixos[(p_fixos <= p_hpa[0] - 35.0) & (p_fixos >= max(p_hpa[-1], 140.0))]
     p_barbs = np.concatenate([[p_hpa[0]], p_sel])
     u_barbs = np.interp(-p_barbs, -p_hpa, uk)
     v_barbs = np.interp(-p_barbs, -p_hpa, vk)
-    skew.plot_barbs(p_barbs * units.hPa, u_barbs * units.knots, v_barbs * units.knots, length=5.5, linewidth=0.85, xloc=1.0)
+    skew.plot_barbs(
+        p_barbs * units.hPa, u_barbs * units.knots, v_barbs * units.knots,
+        length=5.6, linewidth=0.85, xloc=1.0, barbcolor="#e2e8f0", flagcolor="#e2e8f0"
+    )
 
     skew.ax.set_ylim(1020, 100)
     skew.ax.set_xlim(-35, 42)
-    skew.plot_dry_adiabats(alpha=0.22, linewidth=0.7)
-    skew.plot_moist_adiabats(alpha=0.22, linewidth=0.7)
-    skew.plot_mixing_lines(alpha=0.22, linewidth=0.7)
-    skew.ax.axvline(0, color="#2563eb", linestyle="--", linewidth=0.9, alpha=0.65)
-    skew.ax.axvline(-20, color="#0ea5e9", linestyle=":", linewidth=0.9, alpha=0.65)
-    skew.ax.set_xlabel("Temperatura (°C)", fontsize=9.5)
-    skew.ax.set_ylabel("Pressão (hPa)", fontsize=9.5)
+    skew.ax.set_xlabel("Temperatura (°C)", fontsize=9.5, color="#cbd5e1")
+    skew.ax.set_ylabel("Pressão (hPa)", fontsize=9.5, color="#cbd5e1")
+
+    # Altitudes AGL na margem esquerda (estilo SHARPpy)
+    trans_y = skew.ax.get_yaxis_transform()
+    for h_km in (1, 3, 6, 9, 12):
+        hm = h_km * 1000.0
+        if z_agl[0] <= hm <= z_agl[-1]:
+            p_hm = float(np.interp(hm, z_agl, p_hpa))
+            if 105.0 <= p_hm <= 990.0:
+                skew.ax.plot([0.0, 0.025], [p_hm, p_hm], color="#f87171", lw=1.0, transform=trans_y, alpha=0.85)
+                skew.ax.text(0.032, p_hm, f"{h_km} km", color="#f87171", fontsize=7.6, fontweight="bold",
+                             va="center", ha="left", transform=trans_y, path_effects=HALO)
 
     sbcape = sbcin = mlcape = mlcin = mucape = mucin = np.nan
     mllcl_m = lfc_m = el_m = pwat_mm = np.nan
-    shr01 = shr03 = shr06 = srh1_lm = srh3_lm = np.nan
+    mllcl_p_val = lfc_p_val = el_p_val = np.nan
+    shr01 = shr03 = shr06 = srh1_lm = srh3_lm = crit_ang = np.nan
     scp_val = stp_val = 0.0
     lm = rm = None
 
     try:
         prof = mpcalc.parcel_profile(p_u, T_u[0], Td_u[0]).to("degC")
-        skew.plot(p_u, prof, "k--", linewidth=1.35)
-        skew.shade_cape(p_u, T_u, prof, alpha=0.22)
-        skew.shade_cin(p_u, T_u, prof, alpha=0.16)
+        skew.plot(p_u, prof, color="#f8fafc", linestyle="--", linewidth=1.35, alpha=0.92)
+        skew.shade_cape(p_u, T_u, prof, facecolor="#ef4444", alpha=0.22)
+        skew.shade_cin(p_u, T_u, prof, facecolor="#38bdf8", alpha=0.18)
         c, ci = mpcalc.surface_based_cape_cin(p_u, T_u, Td_u)
         sbcape, sbcin = float(c.magnitude), float(ci.magnitude)
     except Exception:
@@ -326,7 +359,8 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
         mlcape, mlcin = float(c.magnitude), float(ci.magnitude)
         ml_t, ml_td = mpcalc.mixed_layer(p_u, T_u, Td_u, depth=100 * units.hPa)
         mllcl_p, _ = mpcalc.lcl(p_u[0], ml_t, ml_td)
-        mllcl_m = float(np.interp(-mllcl_p.magnitude, -p_hpa, z_agl))
+        mllcl_p_val = float(mllcl_p.magnitude)
+        mllcl_m = float(np.interp(-mllcl_p_val, -p_hpa, z_agl))
     except Exception:
         pass
 
@@ -339,14 +373,16 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     try:
         lfc_p, _ = mpcalc.lfc(p_u, T_u, Td_u)
         if np.isfinite(lfc_p.magnitude):
-            lfc_m = float(np.interp(-lfc_p.magnitude, -p_hpa, z_agl))
+            lfc_p_val = float(lfc_p.magnitude)
+            lfc_m = float(np.interp(-lfc_p_val, -p_hpa, z_agl))
     except Exception:
         pass
 
     try:
         el_p, _ = mpcalc.el(p_u, T_u, Td_u)
         if np.isfinite(el_p.magnitude):
-            el_m = float(np.interp(-el_p.magnitude, -p_hpa, z_agl))
+            el_p_val = float(el_p.magnitude)
+            el_m = float(np.interp(-el_p_val, -p_hpa, z_agl))
     except Exception:
         pass
 
@@ -363,8 +399,23 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
 
     idx_0 = np.where(t_c <= 0.0)[0]
     z_0c = float(z_agl[idx_0[0]]) if len(idx_0) else np.nan
+    p_0c = float(p_hpa[idx_0[0]]) if len(idx_0) else np.nan
     idx_m20 = np.where(t_c <= -20.0)[0]
     z_m20c = float(z_agl[idx_m20[0]]) if len(idx_m20) else np.nan
+    p_m20c = float(p_hpa[idx_m20[0]]) if len(idx_m20) else np.nan
+
+    # Marcações diretas de níveis no lado direito do Skew-T
+    for p_lvl, lbl, cor in (
+        (mllcl_p_val, "MLLCL", "#4ade80"),
+        (lfc_p_val, "LFC", "#facc15"),
+        (el_p_val, "EL", "#e879f9"),
+        (p_0c, f"0°C ({z_0c/1000:.1f} km)" if np.isfinite(z_0c) else "0°C", "#38bdf8"),
+        (p_m20c, f"-20°C ({z_m20c/1000:.1f} km)" if np.isfinite(z_m20c) else "-20°C", "#60a5fa"),
+    ):
+        if np.isfinite(p_lvl) and 110.0 <= p_lvl <= 995.0:
+            skew.ax.plot([0.85, 0.90], [p_lvl, p_lvl], color=cor, lw=1.1, transform=trans_y, alpha=0.9)
+            skew.ax.text(0.84, p_lvl, lbl, color=cor, fontsize=7.5, fontweight="bold",
+                         va="center", ha="right", transform=trans_y, path_effects=HALO)
 
     u850, v850 = np.interp(-850.0, -p_hpa, uk), np.interp(-850.0, -p_hpa, vk)
     u500, v500 = np.interp(-500.0, -p_hpa, uk), np.interp(-500.0, -p_hpa, vk)
@@ -383,6 +434,11 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
         _, _, s3 = mpcalc.storm_relative_helicity(z_u, u_u, v_u, 3 * units.km, storm_u=lm[0], storm_v=lm[1])
         srh1_lm, srh3_lm = float(s1.magnitude), float(s3.magnitude)
 
+        try:
+            crit_ang = float(mpcalc.critical_angle(p_u, u_u, v_u, z_u, lm[0], lm[1]).to("degree").magnitude)
+        except Exception:
+            pass
+
         if np.isfinite(mucape) and np.isfinite(shr06):
             shr6_ms = shr06 * 0.514444
             srh3_hs = max(-srh3_lm, 0.0)
@@ -399,38 +455,113 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     except Exception:
         pass
 
-    # Hodógrafo (topo direito)
+    # --- Hodógrafo estilo Pivotal / SHARPpy (topo direito) ---
     ax_h = fig.add_subplot(gs[0, 1])
-    h = Hodograph(ax_h, component_range=65)
-    h.add_grid(increment=15)
+    ax_h.set_facecolor(BG)
+    for sp in ax_h.spines.values():
+        sp.set_edgecolor("#334155")
+        sp.set_linewidth(1.0)
+    ax_h.set_xticks([])
+    ax_h.set_yticks([])
+
     z_fine = np.arange(10.0, 10001.0, 100.0)
     uf = np.interp(z_fine, z_agl, uk)
     vf = np.interp(z_fine, z_agl, vk)
-    camadas = [
-        (0, 1000, "#dc2626", "0–1 km"),
-        (1000, 3000, "#f59e0b", "1–3 km"),
-        (3000, 6000, "#10b981", "3–6 km"),
-        (6000, 10000, "#2563eb", "6–10 km"),
-    ]
-    for zmin, zmax, cor, lbl in camadas:
-        mc = (z_fine >= zmin) & (z_fine <= zmax)
-        ax_h.plot(uf[mc], vf[mc], color=cor, linewidth=2.4, label=lbl)
+
+    # Enquadramento dinâmico focado no perfil do dia (como no Pivotal)
+    pts_u = [0.0, float(np.min(uf)), float(np.max(uf))]
+    pts_v = [0.0, float(np.min(vf)), float(np.max(vf))]
+    if lm is not None:
+        pts_u.append(float(lm[0].magnitude))
+        pts_v.append(float(lm[1].magnitude))
+    if rm is not None:
+        pts_u.append(float(rm[0].magnitude))
+        pts_v.append(float(rm[1].magnitude))
+
+    cx = 0.5 * (min(pts_u) + max(pts_u))
+    cy = 0.5 * (min(pts_v) + max(pts_v))
+    half = max((max(pts_u) - min(pts_u)) * 0.62, (max(pts_v) - min(pts_v)) * 0.62, 28.0)
+
+    ax_h.set_aspect("equal", adjustable="datalim")
+    ax_h.set_xlim(cx - half, cx + half)
+    ax_h.set_ylim(cy - half, cy + half)
+
+    # Anéis concêntricos de 10 em 10 kt + eixos centrais com rótulos diretos
+    ax_h.axhline(0, color="#64748b", linewidth=1.0, zorder=2)
+    ax_h.axvline(0, color="#64748b", linewidth=1.0, zorder=2)
+    for r in range(10, 130, 10):
+        ax_h.add_patch(Circle((0, 0), r, fill=False, edgecolor="#334155", linestyle=":", linewidth=0.85, zorder=1))
+        for rx, ry, ha, va in (
+            (r, -1.8, "center", "top"),
+            (-r, -1.8, "center", "top"),
+            (1.6, r, "left", "center"),
+            (1.6, -r, "left", "center"),
+        ):
+            ax_h.text(rx, ry, str(r), fontsize=7.0, color="#94a3b8", ha=ha, va=va,
+                      clip_on=True, zorder=2, path_effects=HALO)
+
+    # Setor de SRH 0-1 km relativo ao Bunkers LM (HS)
     lm_txt = "--"
     if lm is not None:
         lm_u_kt, lm_v_kt = float(lm[0].magnitude), float(lm[1].magnitude)
         lm_spd = float(np.hypot(lm_u_kt, lm_v_kt))
         lm_dir = (270.0 - np.degrees(np.arctan2(lm_v_kt, lm_u_kt))) % 360.0
         lm_txt = f"{lm_dir:03.0f}° / {lm_spd:.0f} kt"
-        ax_h.plot(lm_u_kt, lm_v_kt, "ko", markersize=5.5, zorder=6)
-        ax_h.text(lm_u_kt + 2.5, lm_v_kt + 2.5, "LM", fontsize=8, fontweight="bold")
-    if rm is not None:
-        ax_h.plot(rm[0].magnitude, rm[1].magnitude, "x", color="#64748b", markersize=5.0, zorder=5)
-        ax_h.text(rm[0].magnitude + 2.5, rm[1].magnitude - 4.5, "RM", fontsize=7.5, color="#64748b")
-    ax_h.legend(loc="lower right", fontsize=7.2, framealpha=0.88, ncol=2)
-    ax_h.set_title("Hodógrafo 0–10 km (kt) • Bunkers LM (HS)", fontsize=9.2, fontweight="bold")
 
-    # Painel estruturado em 3 cartões (base direita)
+        m01 = z_fine <= 1000.0
+        poly_u = np.concatenate([[lm_u_kt], uf[m01], [lm_u_kt]])
+        poly_v = np.concatenate([[lm_v_kt], vf[m01], [lm_v_kt]])
+        ax_h.fill(poly_u, poly_v, color="#ec4899", alpha=0.18, zorder=3)
+        ax_h.plot([lm_u_kt, uf[0]], [lm_v_kt, vf[0]], color="#f472b6", linestyle="--", linewidth=1.05, alpha=0.85, zorder=4)
+        u_1k, v_1k = float(np.interp(1000.0, z_fine, uf)), float(np.interp(1000.0, z_fine, vf))
+        ax_h.plot([lm_u_kt, u_1k], [lm_v_kt, v_1k], color="#f472b6", linestyle="--", linewidth=1.05, alpha=0.85, zorder=4)
+        u_3k, v_3k = float(np.interp(3000.0, z_fine, uf)), float(np.interp(3000.0, z_fine, vf))
+        ax_h.plot([lm_u_kt, u_3k], [lm_v_kt, v_3k], color="#94a3b8", linestyle=":", linewidth=0.85, alpha=0.65, zorder=4)
+
+        ax_h.plot(lm_u_kt, lm_v_kt, "o", mfc="none", mec="#f8fafc", mew=1.6, markersize=6.8, zorder=8)
+        ax_h.text(lm_u_kt + 2.2, lm_v_kt + 2.0, f"{lm_dir:03.0f}/{lm_spd:.0f} LM",
+                  fontsize=7.8, fontweight="bold", color="#f8fafc", zorder=9, path_effects=HALO)
+
+    if rm is not None:
+        rm_u_kt, rm_v_kt = float(rm[0].magnitude), float(rm[1].magnitude)
+        rm_spd = float(np.hypot(rm_u_kt, rm_v_kt))
+        rm_dir = (270.0 - np.degrees(np.arctan2(rm_v_kt, rm_u_kt))) % 360.0
+        ax_h.plot(rm_u_kt, rm_v_kt, "o", mfc="none", mec="#94a3b8", mew=1.2, markersize=5.2, zorder=7)
+        ax_h.text(rm_u_kt + 2.0, rm_v_kt - 2.6, f"{rm_dir:03.0f}/{rm_spd:.0f} RM",
+                  fontsize=7.2, color="#94a3b8", zorder=8, path_effects=HALO)
+
+    # Curva colorida por camada (alto contraste no escuro)
+    camadas = [
+        (0, 1000, "#ff2a85", "0–1 km", 2.8),
+        (1000, 3000, "#f97316", "1–3 km", 2.6),
+        (3000, 6000, "#22c55e", "3–6 km", 2.4),
+        (6000, 10000, "#38bdf8", "6–10 km", 2.1),
+    ]
+    for zmin, zmax, cor, lbl, lw in camadas:
+        mc = (z_fine >= zmin) & (z_fine <= zmax)
+        ax_h.plot(uf[mc], vf[mc], color=cor, linewidth=lw, label=lbl, zorder=5)
+
+    # Marcadores de altura (km) direto na curva
+    for h_km in (1, 2, 3, 5, 6, 8):
+        uh = float(np.interp(h_km * 1000.0, z_fine, uf))
+        vh = float(np.interp(h_km * 1000.0, z_fine, vf))
+        ax_h.plot(uh, vh, "o", mfc=BG, mec="#f8fafc", mew=1.0, markersize=4.6, zorder=7)
+        ax_h.text(uh + 1.4, vh + 1.4, str(h_km), fontsize=6.9, fontweight="bold",
+                  color="#f8fafc", zorder=8, path_effects=HALO)
+
+    if np.isfinite(crit_ang):
+        ca_col = "#4ade80" if 70.0 <= crit_ang <= 110.0 else "#38bdf8"
+        ax_h.text(0.03, 0.04, f"Ângulo Crítico (LM) = {crit_ang:.0f}°", transform=ax_h.transAxes,
+                  fontsize=8.2, fontweight="bold", color=ca_col, va="bottom", ha="left", path_effects=HALO)
+
+    leg = ax_h.legend(loc="upper right", fontsize=7.0, ncol=2, frameon=True,
+                      facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", handlelength=1.4, columnspacing=0.9)
+    leg.get_frame().set_alpha(0.88)
+    ax_h.set_title("Hodógrafo 0–10 km (kt) • Bunkers LM & SRH 0–1 km (HS)", fontsize=9.2, fontweight="bold", color=TXT, pad=6)
+
+    # --- Painel estruturado em 3 cartões escuros (base direita) ---
     ax_p = fig.add_subplot(gs[1, 1])
+    ax_p.set_facecolor(BG)
     ax_p.set_xlim(0, 1)
     ax_p.set_ylim(0, 1)
     ax_p.axis("off")
@@ -438,15 +569,15 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     def fmt(v, dec=0, suf=""):
         return f"{v:.{dec}f}{suf}" if np.isfinite(v) else "--"
 
-    def card(y0, y1, bg="#ffffff", ec="#cbd5e1"):
+    def card(y0, y1, bg=CARD_BG, ec=CARD_EC):
         ax_p.add_patch(FancyBboxPatch(
             (0.02, y0), 0.96, y1 - y0,
             boxstyle="round,pad=0.012,rounding_size=0.022",
             facecolor=bg, edgecolor=ec, linewidth=1.0
         ))
 
-    def kv(x_lbl, x_val, y, lbl, val, val_color="#0f172a", bold_val=True):
-        ax_p.text(x_lbl, y, lbl, fontsize=8.1, color="#475569", va="center", ha="left")
+    def kv(x_lbl, x_val, y, lbl, val, val_color=TXT, bold_val=True):
+        ax_p.text(x_lbl, y, lbl, fontsize=8.1, color=MUTED, va="center", ha="left")
         ax_p.text(x_val, y, val, fontsize=8.3, color=val_color, fontweight="bold" if bold_val else "normal", va="center", ha="right")
 
     t2_pt = float(nc.variables["T2"][0, iy, ix]) - 273.15
@@ -461,20 +592,20 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     zm20_txt = f"{z_m20c / 1000.0:.1f}" if np.isfinite(z_m20c) else "--"
 
     # Cartão 1: Superfície
-    card(0.855, 0.985, bg="#f8fafc", ec="#cbd5e1")
-    ax_p.text(0.04, 0.962, f"SUPERFÍCIE  •  Elevação: {h_pt:.0f} m", fontsize=8.4, fontweight="bold", color="#1e3a8a", va="center", ha="left")
+    card(0.855, 0.985)
+    ax_p.text(0.04, 0.962, f"SUPERFÍCIE  •  Elevação: {h_pt:.0f} m", fontsize=8.4, fontweight="bold", color="#38bdf8", va="center", ha="left")
     kv(0.04, 0.32, 0.912, "Temp 2m", f"{t2_pt:.1f} °C")
     kv(0.37, 0.66, 0.912, "Orvalho 2m", f"{td2_pt:.1f} °C")
     kv(0.71, 0.96, 0.912, "UR", f"{rh2_pt:.0f}%")
     kv(0.04, 0.47, 0.870, "Vento 10m", f"{w10_pt:.1f} km/h")
-    kv(0.53, 0.96, 0.870, "Água Precipitável (PWAT)", fmt(pwat_mm, 1, " mm"))
+    kv(0.53, 0.96, 0.870, "PWAT", fmt(pwat_mm, 1, " mm"))
 
     # Cartão 2: Termodinâmica
-    card(0.425, 0.815, bg="#ffffff", ec="#cbd5e1")
-    ax_p.text(0.04, 0.796, "TERMODINÂMICA", fontsize=8.4, fontweight="bold", color="#1e3a8a", va="center", ha="left")
-    ax_p.text(0.04, 0.752, "Parcela", fontsize=7.8, fontweight="bold", color="#64748b", va="center", ha="left")
-    ax_p.text(0.66, 0.752, "CAPE (J/kg)", fontsize=7.8, fontweight="bold", color="#64748b", va="center", ha="right")
-    ax_p.text(0.96, 0.752, "CIN (J/kg)", fontsize=7.8, fontweight="bold", color="#64748b", va="center", ha="right")
+    card(0.425, 0.815)
+    ax_p.text(0.04, 0.796, "TERMODINÂMICA", fontsize=8.4, fontweight="bold", color="#38bdf8", va="center", ha="left")
+    ax_p.text(0.04, 0.752, "Parcela", fontsize=7.8, fontweight="bold", color=MUTED, va="center", ha="left")
+    ax_p.text(0.66, 0.752, "CAPE (J/kg)", fontsize=7.8, fontweight="bold", color=MUTED, va="center", ha="right")
+    ax_p.text(0.96, 0.752, "CIN (J/kg)", fontsize=7.8, fontweight="bold", color=MUTED, va="center", ha="right")
 
     parcelas = [
         (0.710, "Superfície (SB)", sbcape, sbcin),
@@ -482,12 +613,12 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
         (0.626, "Mais Instável (MU)", mucape, mucin),
     ]
     for yp, nome_p, vcape, vcin in parcelas:
-        c_col = "#b91c1c" if (np.isfinite(vcape) and vcape >= 2000) else ("#c2410c" if (np.isfinite(vcape) and vcape >= 1000) else "#0f172a")
-        ax_p.text(0.04, yp, nome_p, fontsize=8.2, color="#334155", va="center", ha="left")
+        c_col = "#f87171" if (np.isfinite(vcape) and vcape >= 2000) else ("#fb923c" if (np.isfinite(vcape) and vcape >= 1000) else TXT)
+        ax_p.text(0.04, yp, nome_p, fontsize=8.2, color="#cbd5e1", va="center", ha="left")
         ax_p.text(0.66, yp, fmt(vcape, 0), fontsize=8.4, fontweight="bold", color=c_col, va="center", ha="right")
-        ax_p.text(0.96, yp, fmt(vcin, 0), fontsize=8.3, color="#334155", va="center", ha="right")
+        ax_p.text(0.96, yp, fmt(vcin, 0), fontsize=8.3, color="#cbd5e1", va="center", ha="right")
 
-    ax_p.plot([0.04, 0.96], [0.594, 0.594], color="#e2e8f0", linewidth=0.9)
+    ax_p.plot([0.04, 0.96], [0.594, 0.594], color="#1e293b", linewidth=0.9)
     kv(0.04, 0.47, 0.556, "MLLCL", fmt(mllcl_m, 0, " m"))
     kv(0.53, 0.96, 0.556, "LR 0–3 km", fmt(lr03, 1, " °C/km"))
     kv(0.04, 0.47, 0.506, "LFC", fmt(lfc_m, 0, " m"))
@@ -496,11 +627,11 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     kv(0.53, 0.96, 0.456, "0°C / -20°C", f"{z0_txt} / {zm20_txt} km")
 
     # Cartão 3: Cinemática & Compostos
-    card(0.020, 0.385, bg="#f8fafc", ec="#cbd5e1")
-    ax_p.text(0.04, 0.366, "CINEMÁTICA & COMPOSTOS  •  Hemisfério Sul (LM)", fontsize=8.4, fontweight="bold", color="#1e3a8a", va="center", ha="left")
-    shr6_col = "#b91c1c" if (np.isfinite(shr06) and shr06 >= 45) else ("#c2410c" if (np.isfinite(shr06) and shr06 >= 35) else "#0f172a")
-    srh1_col = "#b91c1c" if (np.isfinite(srh1_lm) and srh1_lm <= -150) else ("#c2410c" if (np.isfinite(srh1_lm) and srh1_lm <= -100) else "#0f172a")
-    srh3_col = "#b91c1c" if (np.isfinite(srh3_lm) and srh3_lm <= -200) else ("#c2410c" if (np.isfinite(srh3_lm) and srh3_lm <= -150) else "#0f172a")
+    card(0.020, 0.385)
+    ax_p.text(0.04, 0.366, "CINEMÁTICA & COMPOSTOS  •  Hemisfério Sul (LM)", fontsize=8.4, fontweight="bold", color="#38bdf8", va="center", ha="left")
+    shr6_col = "#f87171" if (np.isfinite(shr06) and shr06 >= 45) else ("#fb923c" if (np.isfinite(shr06) and shr06 >= 35) else TXT)
+    srh1_col = "#f87171" if (np.isfinite(srh1_lm) and srh1_lm <= -150) else ("#fb923c" if (np.isfinite(srh1_lm) and srh1_lm <= -100) else TXT)
+    srh3_col = "#f87171" if (np.isfinite(srh3_lm) and srh3_lm <= -200) else ("#fb923c" if (np.isfinite(srh3_lm) and srh3_lm <= -150) else TXT)
 
     kv(0.04, 0.47, 0.312, "Shear 0–1 km", fmt(shr01, 0, " kt"))
     kv(0.53, 0.96, 0.312, "SRH 0–1 km (LM)", fmt(srh1_lm, 0, " m²/s²"), val_color=srh1_col)
@@ -511,10 +642,10 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     kv(0.04, 0.47, 0.168, "Vento 500 hPa", f"{w500:.0f} kt")
     kv(0.53, 0.96, 0.168, "Bunkers LM", lm_txt)
 
-    ax_p.plot([0.04, 0.96], [0.132, 0.132], color="#e2e8f0", linewidth=0.9)
+    ax_p.plot([0.04, 0.96], [0.132, 0.132], color="#1e293b", linewidth=0.9)
 
-    scp_bg, scp_fg = ("#fee2e2", "#b91c1c") if scp_val >= 4.0 else (("#ffedd5", "#c2410c") if scp_val >= 1.0 else ("#e2e8f0", "#0f172a"))
-    stp_bg, stp_fg = ("#fee2e2", "#b91c1c") if stp_val >= 1.0 else (("#ffedd5", "#c2410c") if stp_val >= 0.5 else ("#e2e8f0", "#0f172a"))
+    scp_bg, scp_fg = ("#7f1d1d", "#fca5a5") if scp_val >= 4.0 else (("#7c2d12", "#fdba74") if scp_val >= 1.0 else ("#1e293b", "#f1f5f9"))
+    stp_bg, stp_fg = ("#7f1d1d", "#fca5a5") if stp_val >= 1.0 else (("#7c2d12", "#fdba74") if stp_val >= 0.5 else ("#1e293b", "#f1f5f9"))
 
     ax_p.add_patch(FancyBboxPatch((0.04, 0.042), 0.43, 0.068, boxstyle="round,pad=0.008,rounding_size=0.018", facecolor=scp_bg, edgecolor="none"))
     ax_p.text(0.255, 0.076, f"SCP (HS):  {scp_val:.2f}", fontsize=9.2, fontweight="bold", color=scp_fg, va="center", ha="center")
@@ -524,14 +655,13 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
 
     fig.suptitle(
         f"Sondagem WRF-ICON {res_label} — {cname} | {dt_brt:%d/%m/%Y %H:%M} BRT ({dt_utc:%H}Z)",
-        fontsize=11.6, fontweight="bold", y=0.968
+        fontsize=11.6, fontweight="bold", color=TXT, y=0.968
     )
 
     spath = os.path.join(out_dir, "soundings", cid, f"f{idx:02d}.png")
     os.makedirs(os.path.dirname(spath), exist_ok=True)
-    fig.savefig(spath, bbox_inches="tight")
+    fig.savefig(spath, bbox_inches="tight", facecolor=BG)
     plt.close(fig)
-
 
 def processar_hora(args):
     idx, arq, arq_ant, out_dir, res_label = args
