@@ -598,9 +598,7 @@ def processar_hora(args):
             print(f"[nwp_diagnostics f01] Variaveis presentes: {diag_ok}")
 
         if idx > 0:
-            if "REFD_MAX" in nc.variables:
-                refl = np.maximum(refl, np.asarray(nc.variables["REFD_MAX"][0, sl, sl], dtype=float))
-                tag_radar = " • máx 1h"
+            # Radar principal mantido instantaneo (REFL_10CM) para comparacao direta com radar real
             if "W_UP_MAX" in nc.variables:
                 wmax = np.maximum(wmax, np.asarray(nc.variables["W_UP_MAX"][0, sl, sl], dtype=float))
                 tag_updraft = " • máx 1h"

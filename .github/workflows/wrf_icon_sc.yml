@@ -65,7 +65,7 @@ jobs:
       - name: Instalar dependências Python e ecCodes (CCSDS)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libeccodes0 libeccodes-tools libaec0 libgeos-dev libproj-dev
+          sudo apt-get install -y -qq libeccodes0 libeccodes-tools libaec0 libgeos-dev libproj-dev bzip2
           python3 -m pip install --upgrade pip -q
           pip install -q numpy scipy netCDF4 eccodes matplotlib cartopy metpy
 
@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/wrf_work/geog
-          key: wps-geog-low-res-v1
+          key: wps-geog-sc-30s-v1
 
       - name: Preparar pastas e descarregar WPS_GEOG_LOW_RES se necessário
         run: |
@@ -84,13 +84,14 @@ jobs:
             tar -xzf /tmp/geog.tar.gz -C /tmp/wrf_work/geog
             rm -f /tmp/geog.tar.gz
           fi
+          python3 scripts/fetch_geog_30s.py /tmp/wrf_work/geog/WPS_GEOG_LOW_RES
 
       - name: Salvar cache dos dados geográficos do WPS
         if: steps.cache-geog.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/wrf_work/geog
-          key: wps-geog-low-res-v1
+          key: wps-geog-sc-30s-v1
 
       - name: Descarregar ICON Global (DWD v1) e converter para formato WPS
         run: |
@@ -114,6 +115,14 @@ jobs:
             cd /work/wps
             mkdir -p geogrid metgrid
             cp -f "$GEO_TBL" geogrid/GEOGRID.TBL
+            sed -i -E \
+              -e "s|^([[:space:]]*rel_path[[:space:]]*=[[:space:]]*)default:(topo_gmted2010_30s/?)|\1sc30s:\2\n\1default:\2|" \
+              -e "s|^([[:space:]]*rel_path[[:space:]]*=[[:space:]]*)default:(modis_landuse_20class_30s_with_lakes/?)|\1sc30s:\2\n\1default:\2|" \
+              -e "s|^([[:space:]]*rel_path[[:space:]]*=[[:space:]]*)default:(soiltype_top_30s/?)|\1sc30s:\2\n\1default:\2|" \
+              -e "s|^([[:space:]]*rel_path[[:space:]]*=[[:space:]]*)default:(soiltype_bot_30s/?)|\1sc30s:\2\n\1default:\2|" \
+              geogrid/GEOGRID.TBL
+            echo "=== Entradas sc30s injetadas na GEOGRID.TBL ==="
+            grep "sc30s:" geogrid/GEOGRID.TBL
             cp -f "$MET_TBL" metgrid/METGRID.TBL
             ln -sf "$GEO_EXE" ./geogrid.exe
             ln -sf "$MET_EXE" ./metgrid.exe

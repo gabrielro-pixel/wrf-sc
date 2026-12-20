@@ -20,12 +20,14 @@ if res_mode == "3km":
     dx2, dy2, dt_step = 3000, 3000, 45
     radt1, radt2 = 9, 3
     min_dt1, min_dt2 = 9, 3
+    cu2, cu_fb2 = 0, ".false."
 else:
     dx1, dy1, e_we1, e_sn1 = 12000, 12000, 100, 85
     i_start, j_start, e_we2, e_sn2 = 18, 18, 190, 148
     dx2, dy2, dt_step = 4000, 4000, 60
     radt1, radt2 = 12, 4
     min_dt1, min_dt2 = 12, 4
+    cu2, cu_fb2 = 3, ".true."
 
 wps_txt = f"""&share
  wrf_core = 'ARW',
@@ -42,7 +44,7 @@ wps_txt = f"""&share
  j_parent_start    =   1,  {j_start},
  e_we              = {e_we1}, {e_we2},
  e_sn              = {e_sn1}, {e_sn2},
- geog_data_res     = 'lowres', 'lowres',
+ geog_data_res     = 'lowres', 'sc30s+lowres',
  dx = {dx1},
  dy = {dy1},
  map_proj = 'lambert',
@@ -128,9 +130,10 @@ wrf_txt = f"""&time_control
  sf_surface_physics                  = 2, 2,
  bl_pbl_physics                      = 5, 5,
  bl_mynn_edmf                        = 1, 1,
+ icloud_bl                           = 1,
  bldt                                = 0, 0,
- cu_physics                          = 3, 0,
- cu_rad_feedback                     = .true., .false.,
+ cu_physics                          = 3, {cu2},
+ cu_rad_feedback                     = .true., {cu_fb2},
  cudt                                = 0, 0,
  num_soil_layers                     = 4,
 /
@@ -140,7 +143,8 @@ wrf_txt = f"""&time_control
  w_damping                           = 1,
  diff_opt                            = 1, 1,
  km_opt                              = 4, 4,
- diff_6th_opt                        = 0, 0,
+ diff_6th_opt                        = 2, 2,
+ diff_6th_factor                     = 0.12, 0.12,
  base_temp                           = 290.,
  damp_opt                            = 3,
  zdamp                               = 5000., 5000.,
