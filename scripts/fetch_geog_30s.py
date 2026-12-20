@@ -23,11 +23,36 @@ def parse_index(path):
     meta = {}
     with open(path, encoding="utf-8", errors="ignore") as f:
         for line in f:
+            line = line.split("#", 1)[0].strip()
             if "=" not in line:
                 continue
             k, v = line.split("=", 1)
             meta[k.strip().lower()] = v.strip().strip('"').strip("'")
     return meta
+
+
+def calc_range(v_min, v_max, k_idx, k_val, step, bound_min, bound_max, is_lon=False):
+    p1 = k_idx + (v_min - k_val) / step
+    p2 = k_idx + (v_max - k_val) / step
+    lo, hi = min(p1, p2), max(p1, p2)
+    if hi >= bound_min and lo <= bound_max:
+        return lo - MARGIN_PTS, hi + MARGIN_PTS
+
+    if is_lon:
+        for shift in (360.0, -360.0):
+            p1 = k_idx + ((v_min + shift) - k_val) / step
+            p2 = k_idx + ((v_max + shift) - k_val) / step
+            lo, hi = min(p1, p2), max(p1, p2)
+            if hi >= bound_min and lo <= bound_max:
+                return lo - MARGIN_PTS, hi + MARGIN_PTS
+    else:
+        p1 = k_idx + (k_val - v_max) / abs(step)
+        p2 = k_idx + (k_val - v_min) / abs(step)
+        lo, hi = min(p1, p2), max(p1, p2)
+        if hi >= bound_min and lo <= bound_max:
+            return lo - MARGIN_PTS, hi + MARGIN_PTS
+
+    return lo - MARGIN_PTS, hi + MARGIN_PTS
 
 
 def main():
@@ -59,6 +84,20 @@ def main():
         if not src_dir:
             raise RuntimeError(f"Ficheiro index não encontrado em {archive}")
 
+        tiles = []
+        for fname in os.listdir(src_dir):
+            m = TILE_RE.match(fname)
+            if m:
+                tiles.append((fname, *map(int, m.groups())))
+        if not tiles:
+            sample = sorted(os.listdir(src_dir))[:10]
+            raise RuntimeError(f"Nenhum tile compatível em {src_dir}. Exemplos: {sample}")
+
+        all_x_min = min(t[1] for t in tiles)
+        all_x_max = max(t[2] for t in tiles)
+        all_y_min = min(t[3] for t in tiles)
+        all_y_max = max(t[4] for t in tiles)
+
         meta = parse_index(os.path.join(src_dir, "index"))
         dx = float(meta["dx"])
         dy = float(meta["dy"])
@@ -67,14 +106,13 @@ def main():
         klat = float(meta["known_lat"])
         klon = float(meta["known_lon"])
 
-        x_min = kx + (LON_MIN - klon) / dx - MARGIN_PTS
-        x_max = kx + (LON_MAX - klon) / dx + MARGIN_PTS
-        if klat < 0:
-            y_min = ky + (LAT_MIN - klat) / dy - MARGIN_PTS
-            y_max = ky + (LAT_MAX - klat) / dy + MARGIN_PTS
-        else:
-            y_min = ky + (klat - LAT_MAX) / dy - MARGIN_PTS
-            y_max = ky + (klat - LAT_MIN) / dy + MARGIN_PTS
+        x_min, x_max = calc_range(LON_MIN, LON_MAX, kx, klon, dx, all_x_min, all_x_max, is_lon=True)
+        y_min, y_max = calc_range(LAT_MIN, LAT_MAX, ky, klat, dy, all_y_min, all_y_max, is_lon=False)
+        print(
+            f"[30s] {ds_name}: known=({kx},{ky} -> {klat},{klon}) d=({dx},{dy}) "
+            f"| alvo X=[{x_min:.0f},{x_max:.0f}] Y=[{y_min:.0f},{y_max:.0f}]",
+            flush=True,
+        )
 
         shutil.rmtree(dst_dir, ignore_errors=True)
         os.makedirs(dst_dir, exist_ok=True)
@@ -82,11 +120,7 @@ def main():
 
         kept = 0
         kept_bytes = 0
-        for fname in os.listdir(src_dir):
-            m = TILE_RE.match(fname)
-            if not m:
-                continue
-            tx0, tx1, ty0, ty1 = map(int, m.groups())
+        for fname, tx0, tx1, ty0, ty1 in tiles:
             if tx1 >= x_min and tx0 <= x_max and ty1 >= y_min and ty0 <= y_max:
                 src_f = os.path.join(src_dir, fname)
                 kept_bytes += os.path.getsize(src_f)
