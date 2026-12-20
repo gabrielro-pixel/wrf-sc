@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt">
+<html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -17,7 +17,7 @@
     .tab-btn { background: var(--card); color: var(--text); border: 1px solid #334155; padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
     .tab-btn.active { background: var(--accent); color: #020617; border-color: var(--accent); }
     .panel { background: var(--card); border-radius: 12px; padding: 16px; border: 1px solid #334155; }
-    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
     select, button { background: #0f172a; color: var(--text); border: 1px solid #475569; padding: 8px 12px; border-radius: 8px; font-size: 0.92rem; cursor: pointer; }
     button:hover { border-color: var(--accent); }
     .slider-wrap { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 10px; }
@@ -27,12 +27,13 @@
     .img-box img { max-width: 100%; height: auto; border-radius: 6px; }
     .hidden { display: none; }
     .hint { font-size: 0.8rem; color: var(--muted); margin-top: 8px; text-align: center; }
+    .disclaimer { font-size: 0.78rem; color: var(--muted); margin-top: 12px; text-align: center; opacity: 0.85; }
   </style>
 </head>
 <body>
   <header>
     <h1>⛈️ WRF-ICON — Santa Catarina</h1>
-    <div class="meta" id="meta-info">A carregar dados da última simulação...</div>
+    <div class="meta" id="meta-info">Carregando dados da última simulação...</div>
   </header>
   <div class="container">
     <div class="tabs">
@@ -47,6 +48,7 @@
         <button onclick="stepTime(-1)">◀ -1h</button>
         <button id="play-btn" onclick="togglePlay()">▶ Play</button>
         <button onclick="stepTime(1)">+1h ▶</button>
+        <button onclick="jumpEnd()" title="Ir para o último horário (acumulado total)">⏭ Fim</button>
         <div class="slider-wrap">
           <input type="range" id="time-slider" min="0" max="0" value="0" oninput="onSlide(this.value)">
           <span class="time-badge" id="time-label">--</span>
@@ -59,9 +61,16 @@
     <div id="tab-soundings" class="panel hidden">
       <div class="controls">
         <select id="city-sound-select" onchange="renderSounding()"></select>
-        <select id="time-sound-select" onchange="renderSounding()"></select>
+        <button onclick="stepSound(-1)">◀ -1h</button>
+        <button id="sound-play-btn" onclick="toggleSoundPlay()">▶ Play</button>
+        <button onclick="stepSound(1)">+1h ▶</button>
+        <div class="slider-wrap">
+          <input type="range" id="sound-slider" min="0" max="0" value="0" oninput="onSoundSlide(this.value)">
+          <span class="time-badge" id="sound-time-label">--</span>
+        </div>
       </div>
       <div class="img-box"><img id="sound-img" alt="Sondagem Skew-T"></div>
+      <div class="hint">Atalhos: setas ◀ ▶ mudam a hora • Espaço inicia/pausa a animação</div>
     </div>
 
     <div id="tab-meteograms" class="panel hidden">
@@ -70,63 +79,275 @@
       </div>
       <div id="meteo-chart" style="width:100%; height:540px;"></div>
     </div>
+
+    <div class="disclaimer" id="meta-disclaimer"></div>
   </div>
 
   <script>
-    let META = null, METEO = null, curIdx = 0, playTimer = null;
+    let META = null, METEO = null, SOUND_STEPS = [];
+    let curIdx = 0, soundIdx = 0, activeTab = "maps", playTimer = null, cacheVer = "";
 
     async function init() {
-      const [mRes, gRes] = await Promise.all([fetch("metadata.json?t=" + Date.now()), fetch("meteograms.json?t=" + Date.now())]);
+      const bust = Date.now();
+      const [mRes, gRes] = await Promise.all([
+        fetch("metadata.json?t=" + bust),
+        fetch("meteograms.json?t=" + bust)
+      ]);
       META = await mRes.json();
       METEO = await gRes.json();
+      cacheVer = encodeURIComponent(META.updated_brt || bust);
 
       document.getElementById("meta-info").textContent =
         `${META.model} • Ciclo ICON: ${META.cycle_utc} • Atualizado: ${META.updated_brt}`;
+      if (META.disclaimer) {
+        document.getElementById("meta-disclaimer").textContent = META.disclaimer;
+      }
 
       const vs = document.getElementById("var-select");
       META.variables.forEach(v => vs.add(new Option(v.name, v.id)));
 
       const cs = document.getElementById("city-sound-select");
       const cm = document.getElementById("city-meteo-select");
-      META.cities.forEach(c => { cs.add(new Option(c.name, c.id)); cm.add(new Option(c.name, c.id)); });
-
-      const ts = document.getElementById("time-sound-select");
-      META.steps.filter(s => s.has_sounding).forEach(s => ts.add(new Option(`+${String(s.idx).padStart(2,'0')}h | ${s.brt}`, s.code)));
+      META.cities.forEach(c => {
+        cs.add(new Option(c.name, c.id));
+        cm.add(new Option(c.name, c.id));
+      });
 
       const slider = document.getElementById("time-slider");
-      slider.max = META.steps.length - 1;
+      slider.max = Math.max(META.steps.length - 1, 0);
       slider.value = 0;
+
+      SOUND_STEPS = META.steps.filter(s => s.has_sounding);
+      if (!SOUND_STEPS.length) SOUND_STEPS = META.steps;
+      const sSlider = document.getElementById("sound-slider");
+      sSlider.max = Math.max(SOUND_STEPS.length - 1, 0);
+      sSlider.value = 0;
+
       renderMap();
       renderSounding();
       renderMeteogram();
     }
 
-    function renderMap() {
-      if (!META) return;
-      const st = META.steps[curIdx];
-      const v = document.getElementById("var-select").value;
-      document.getElementById("time-label").textContent = `+${String(st.idx).padStart(2,'0')}h | ${st.brt}`;
-      document.getElementById("map-img").src = `maps/${v}/${st.code}.png`;
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      document.getElementById("play-btn").textContent = "▶ Play";
+      document.getElementById("sound-play-btn").textContent = "▶ Play";
     }
 
-    function onSlide(v) { curIdx = parseInt(v, 10); renderMap(); }
+    function renderMap() {
+      if (!META || !META.steps.length) return;
+      const st = META.steps[curIdx];
+      const v = document
+
+cat << 'EOF' > ~/wrf-sc/site/index.html
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WRF-ICON — Santa Catarina</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --text: #f1f5f9; --muted: #94a3b8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: #020617; padding: 14px 20px; border-bottom: 1px solid #334155; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+    header h1 { margin: 0; font-size: 1.25rem; color: var(--accent); }
+    .meta { font-size: 0.85rem; color: var(--muted); }
+    .container { max-width: 1180px; margin: 16px auto; padding: 0 14px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .tab-btn { background: var(--card); color: var(--text); border: 1px solid #334155; padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    .tab-btn.active { background: var(--accent); color: #020617; border-color: var(--accent); }
+    .panel { background: var(--card); border-radius: 12px; padding: 16px; border: 1px solid #334155; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+    select, button { background: #0f172a; color: var(--text); border: 1px solid #475569; padding: 8px 12px; border-radius: 8px; font-size: 0.92rem; cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    .slider-wrap { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 10px; }
+    input[type=range] { flex: 1; accent-color: var(--accent); }
+    .time-badge { background: #020617; padding: 6px 10px; border-radius: 6px; font-family: monospace; font-size: 0.9rem; color: var(--accent); white-space: nowrap; }
+    .img-box { text-align: center; background: #020617; border-radius: 10px; padding: 8px; }
+    .img-box img { max-width: 100%; height: auto; border-radius: 6px; }
+    .hidden { display: none; }
+    .hint { font-size: 0.8rem; color: var(--muted); margin-top: 8px; text-align: center; }
+    .disclaimer { font-size: 0.78rem; color: var(--muted); margin-top: 12px; text-align: center; opacity: 0.85; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⛈️ WRF-ICON — Santa Catarina</h1>
+    <div class="meta" id="meta-info">Carregando dados da última simulação...</div>
+  </header>
+  <div class="container">
+    <div class="tabs">
+      <button class="tab-btn active" onclick="openTab('maps', this)">🗺️ Mapas SC</button>
+      <button class="tab-btn" onclick="openTab('soundings', this)">🎈 Sondagens &amp; Hodógrafos</button>
+      <button class="tab-btn" onclick="openTab('meteograms', this)">📈 Meteogramas</button>
+    </div>
+
+    <div id="tab-maps" class="panel">
+      <div class="controls">
+        <select id="var-select" onchange="renderMap()"></select>
+        <button onclick="stepTime(-1)">◀ -1h</button>
+        <button id="play-btn" onclick="togglePlay()">▶ Play</button>
+        <button onclick="stepTime(1)">+1h ▶</button>
+        <button onclick="jumpEnd()" title="Ir para o último horário (acumulado total)">⏭ Fim</button>
+        <div class="slider-wrap">
+          <input type="range" id="time-slider" min="0" max="0" value="0" oninput="onSlide(this.value)">
+          <span class="time-badge" id="time-label">--</span>
+        </div>
+      </div>
+      <div class="img-box"><img id="map-img" alt="Mapa WRF-ICON"></div>
+      <div class="hint">Atalhos: setas ◀ ▶ mudam a hora • Espaço inicia/pausa a animação</div>
+    </div>
+
+    <div id="tab-soundings" class="panel hidden">
+      <div class="controls">
+        <select id="city-sound-select" onchange="renderSounding()"></select>
+        <button onclick="stepSound(-1)">◀ -1h</button>
+        <button id="sound-play-btn" onclick="toggleSoundPlay()">▶ Play</button>
+        <button onclick="stepSound(1)">+1h ▶</button>
+        <div class="slider-wrap">
+          <input type="range" id="sound-slider" min="0" max="0" value="0" oninput="onSoundSlide(this.value)">
+          <span class="time-badge" id="sound-time-label">--</span>
+        </div>
+      </div>
+      <div class="img-box"><img id="sound-img" alt="Sondagem Skew-T"></div>
+      <div class="hint">Atalhos: setas ◀ ▶ mudam a hora • Espaço inicia/pausa a animação</div>
+    </div>
+
+    <div id="tab-meteograms" class="panel hidden">
+      <div class="controls">
+        <select id="city-meteo-select" onchange="renderMeteogram()"></select>
+      </div>
+      <div id="meteo-chart" style="width:100%; height:540px;"></div>
+    </div>
+
+    <div class="disclaimer" id="meta-disclaimer"></div>
+  </div>
+
+  <script>
+    let META = null, METEO = null, SOUND_STEPS = [];
+    let curIdx = 0, soundIdx = 0, activeTab = "maps", playTimer = null, cacheVer = "";
+
+    async function init() {
+      const bust = Date.now();
+      const [mRes, gRes] = await Promise.all([
+        fetch("metadata.json?t=" + bust),
+        fetch("meteograms.json?t=" + bust)
+      ]);
+      META = await mRes.json();
+      METEO = await gRes.json();
+      cacheVer = encodeURIComponent(META.updated_brt || bust);
+
+      document.getElementById("meta-info").textContent =
+        `${META.model} • Ciclo ICON: ${META.cycle_utc} • Atualizado: ${META.updated_brt}`;
+      if (META.disclaimer) {
+        document.getElementById("meta-disclaimer").textContent = META.disclaimer;
+      }
+
+      const vs = document.getElementById("var-select");
+      META.variables.forEach(v => vs.add(new Option(v.name, v.id)));
+
+      const cs = document.getElementById("city-sound-select");
+      const cm = document.getElementById("city-meteo-select");
+      META.cities.forEach(c => {
+        cs.add(new Option(c.name, c.id));
+        cm.add(new Option(c.name, c.id));
+      });
+
+      const slider = document.getElementById("time-slider");
+      slider.max = Math.max(META.steps.length - 1, 0);
+      slider.value = 0;
+
+      SOUND_STEPS = META.steps.filter(s => s.has_sounding);
+      if (!SOUND_STEPS.length) SOUND_STEPS = META.steps;
+      const sSlider = document.getElementById("sound-slider");
+      sSlider.max = Math.max(SOUND_STEPS.length - 1, 0);
+      sSlider.value = 0;
+
+      renderMap();
+      renderSounding();
+      renderMeteogram();
+    }
+
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      document.getElementById("play-btn").textContent = "▶ Play";
+      document.getElementById("sound-play-btn").textContent = "▶ Play";
+    }
+
+    function renderMap() {
+      if (!META || !META.steps.length) return;
+      const st = META.steps[curIdx];
+      const v = document.getElementById("var-select").value;
+      document.getElementById("time-label").textContent = `+${String(st.idx).padStart(2, "0")}h | ${st.brt}`;
+      document.getElementById("map-img").src = `maps/${v}/${st.code}.png?v=${cacheVer}`;
+    }
+
+    function onSlide(v) {
+      curIdx = parseInt(v, 10);
+      renderMap();
+    }
+
     function stepTime(d) {
-      if (!META) return;
+      if (!META || !META.steps.length) return;
       curIdx = (curIdx + d + META.steps.length) % META.steps.length;
       document.getElementById("time-slider").value = curIdx;
       renderMap();
     }
+
+    function jumpEnd() {
+      if (!META || !META.steps.length) return;
+      stopPlay();
+      curIdx = META.steps.length - 1;
+      document.getElementById("time-slider").value = curIdx;
+      renderMap();
+    }
+
     function togglePlay() {
-      const btn = document.getElementById("play-btn");
-      if (playTimer) { clearInterval(playTimer); playTimer = null; btn.textContent = "▶ Play"; }
-      else { playTimer = setInterval(() => stepTime(1), 650); btn.textContent = "⏸ Pausa"; }
+      if (playTimer) {
+        stopPlay();
+      } else {
+        stopPlay();
+        playTimer = setInterval(() => stepTime(1), 650);
+        document.getElementById("play-btn").textContent = "⏸ Pausa";
+      }
     }
 
     function renderSounding() {
-      if (!META) return;
+      if (!META || !SOUND_STEPS.length) return;
+      const st = SOUND_STEPS[soundIdx];
       const c = document.getElementById("city-sound-select").value;
-      const t = document.getElementById("time-sound-select").value;
-      document.getElementById("sound-img").src = `soundings/${c}/${t}.png`;
+      document.getElementById("sound-time-label").textContent = `+${String(st.idx).padStart(2, "0")}h | ${st.brt}`;
+      document.getElementById("sound-img").src = `soundings/${c}/${st.code}.png?v=${cacheVer}`;
+    }
+
+    function onSoundSlide(v) {
+      soundIdx = parseInt(v, 10);
+      renderSounding();
+    }
+
+    function stepSound(d) {
+      if (!SOUND_STEPS.length) return;
+      soundIdx = (soundIdx + d + SOUND_STEPS.length) % SOUND_STEPS.length;
+      document.getElementById("sound-slider").value = soundIdx;
+      renderSounding();
+    }
+
+    function toggleSoundPlay() {
+      if (playTimer) {
+        stopPlay();
+      } else {
+        stopPlay();
+        playTimer = setInterval(() => stepSound(1), 750);
+        document.getElementById("sound-play-btn").textContent = "⏸ Pausa";
+      }
     }
 
     function renderMeteogram() {
@@ -151,16 +372,48 @@
     }
 
     function openTab(name, btn) {
-      ["maps", "soundings", "meteograms"].forEach(t => document.getElementById("tab-" + t).classList.toggle("hidden", t !== name));
+      stopPlay();
+      if (META && name === "soundings" && SOUND_STEPS.length) {
+        const targetH = META.steps[curIdx].idx;
+        let best = 0, bestDiff = 999;
+        SOUND_STEPS.forEach((s, i) => {
+          const diff = Math.abs(s.idx - targetH);
+          if (diff < bestDiff) { bestDiff = diff; best = i; }
+        });
+        soundIdx = best;
+        document.getElementById("sound-slider").value = soundIdx;
+        renderSounding();
+      } else if (META && name === "maps" && SOUND_STEPS.length) {
+        const targetH = SOUND_STEPS[soundIdx].idx;
+        const found = META.steps.findIndex(s => s.idx === targetH);
+        if (found >= 0) {
+          curIdx = found;
+          document.getElementById("time-slider").value = curIdx;
+          renderMap();
+        }
+      }
+      activeTab = name;
+      ["maps", "soundings", "meteograms"].forEach(t =>
+        document.getElementById("tab-" + t).classList.toggle("hidden", t !== name)
+      );
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       if (name === "meteograms") renderMeteogram();
     }
 
     document.addEventListener("keydown", e => {
-      if (e.key === "ArrowRight") stepTime(1);
-      else if (e.key === "ArrowLeft") stepTime(-1);
-      else if (e.key === " " && document.activeElement.tagName !== "SELECT") { e.preventDefault(); togglePlay(); }
+      if (activeTab === "meteograms") return;
+      if (document.activeElement && document.activeElement.tagName === "SELECT") return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        activeTab === "maps" ? stepTime(1) : stepSound(1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        activeTab === "maps" ? stepTime(-1) : stepSound(-1);
+      } else if (e.key === " ") {
+        e.preventDefault();
+        activeTab === "maps" ? togglePlay() : toggleSoundPlay();
+      }
     });
 
     init();
