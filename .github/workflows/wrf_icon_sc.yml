@@ -87,20 +87,21 @@ jobs:
 
       - name: Executar WPS (geogrid + metgrid) no Docker
         run: |
+          chmod -R a+rwx /tmp/wrf_work
           docker pull dtcenter/wps_wrf:latest
-          docker run --rm -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
+          docker run --rm -e LOCAL_USER_ID=$(id -u) -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
             set -e
             WPS_DIR=$(dirname $(find /comsoftware -maxdepth 4 -name geogrid.exe | head -n 1))
             cd /work/wps
             mkdir -p geogrid metgrid
-            ln -sf $WPS_DIR/geogrid/GEOGRID.TBL.ARW geogrid/GEOGRID.TBL
-            ln -sf $WPS_DIR/metgrid/METGRID.TBL.ARW metgrid/METGRID.TBL
+            ln -sf $WPS_DIR/geogrid/GEOGRID.TBL.ARW geogrid/GEOGRID.TBL 2>/dev/null || ln -sf $WPS_DIR/geogrid/GEOGRID.TBL geogrid/GEOGRID.TBL
+            ln -sf $WPS_DIR/metgrid/METGRID.TBL.ARW metgrid/METGRID.TBL 2>/dev/null || ln -sf $WPS_DIR/metgrid/METGRID.TBL metgrid/METGRID.TBL
             ln -sf $WPS_DIR/geogrid.exe .
             ln -sf $WPS_DIR/metgrid.exe .
             ./geogrid.exe
             ./metgrid.exe
-            chmod -R a+rwX /work/wps
           '
+          sudo chmod -R a+rwX /tmp/wrf_work/wps
 
       - name: Ajustar níveis verticais detetados no met_em e executar WRF
         run: |
@@ -112,18 +113,19 @@ jobs:
           ')
           echo "Níveis metgrid: $MET_LVLS | Níveis solo: $SOIL_LVLS"
           python3 scripts/gen_namelists.py "$ICON_CYCLE_STR" "${{ inputs.forecast_hours }}" "${{ inputs.resolution }}" /tmp/wrf_work/wps/namelist.wps /tmp/wrf_work/wrf/namelist.input "$MET_LVLS" "$SOIL_LVLS"
-          docker run --rm -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
+          chmod -R a+rwx /tmp/wrf_work
+          docker run --rm -e LOCAL_USER_ID=$(id -u) -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
             set -e
             WRF_DIR=$(dirname $(find /comsoftware -maxdepth 4 -name wrf.exe | head -n 1))
             cd /work/wrf
             ln -sf $WRF_DIR/* .
             ln -sf /work/wps/met_em.* .
-            mpirun --allow-run-as-root --use-hwthread-cpus --oversubscribe -np 4 ./real.exe
+            mpirun --use-hwthread-cpus --oversubscribe -np 4 ./real.exe
             echo "=== real.exe concluído, a iniciar wrf.exe ==="
-            mpirun --allow-run-as-root --use-hwthread-cpus --oversubscribe -np 4 ./wrf.exe
+            mpirun --use-hwthread-cpus --oversubscribe -np 4 ./wrf.exe
             tail -n 10 rsl.out.0000
-            chmod -R a+rwX /work/wrf
           '
+          sudo chmod -R a+rwX /tmp/wrf_work/wrf
 
       - name: Gerar mapas, sondagens, meteogramas e site interativo
         run: |
