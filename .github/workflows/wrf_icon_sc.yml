@@ -1,0 +1,144 @@
+name: WRF-ICON Santa Catarina
+
+on:
+  workflow_dispatch:
+    inputs:
+      resolution:
+        description: "Resolução da grade de Santa Catarina"
+        type: choice
+        default: "4km"
+        options:
+          - "4km"
+          - "3km"
+      forecast_hours:
+        description: "Horas de previsão (usa 6 para teste rápido)"
+        type: choice
+        default: "24"
+        options:
+          - "6"
+          - "12"
+          - "24"
+          - "36"
+      icon_cycle:
+        description: "Ciclo do ICON Global (UTC)"
+        type: choice
+        default: "auto"
+        options:
+          - "auto"
+          - "00"
+          - "06"
+          - "12"
+          - "18"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "wrf-sc-pages"
+  cancel-in-progress: false
+
+jobs:
+  run-wrf-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Libertar espaço em disco
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+          df -h
+
+      - name: Instalar dependências Python e ecCodes (CCSDS)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libeccodes0 libeccodes-tools libaec0 libgeos-dev libproj-dev
+          python3 -m pip install --upgrade pip -q
+          pip install -q numpy scipy netCDF4 eccodes matplotlib cartopy metpy
+
+      - name: Cache dos dados geográficos do WPS
+        id: cache-geog
+        uses: actions/cache@v4
+        with:
+          path: /tmp/wrf_work/geog
+          key: wps-geog-low-res-v1
+
+      - name: Preparar pastas e descarregar WPS_GEOG_LOW_RES se necessário
+        run: |
+          mkdir -p /tmp/wrf_work/geog /tmp/wrf_work/wps /tmp/wrf_work/wrf
+          if [ ! -d /tmp/wrf_work/geog/WPS_GEOG_LOW_RES ]; then
+            curl -fSL https://www2.mmm.ucar.edu/wrf/src/wps_files/geog_low_res_mandatory.tar.gz -o /tmp/geog.tar.gz
+            tar -xzf /tmp/geog.tar.gz -C /tmp/wrf_work/geog
+            rm -f /tmp/geog.tar.gz
+          fi
+
+      - name: Descarregar ICON Global (DWD v1) e converter para formato WPS
+        run: |
+          python3 scripts/icon_to_wps.py "${{ inputs.forecast_hours }}" /tmp/wrf_work/wps "${{ inputs.icon_cycle }}"
+          CYCLE=$(cat /tmp/wrf_work/wps/cycle_info.txt)
+          echo "ICON_CYCLE_STR=$CYCLE" >> $GITHUB_ENV
+          python3 scripts/gen_namelists.py "$CYCLE" "${{ inputs.forecast_hours }}" "${{ inputs.resolution }}" /tmp/wrf_work/wps/namelist.wps /tmp/wrf_work/wrf/namelist.input
+
+      - name: Executar WPS (geogrid + metgrid) no Docker
+        run: |
+          docker pull dtcenter/wps_wrf:latest
+          docker run --rm -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
+            set -e
+            WPS_DIR=$(dirname $(find /comsoftware -maxdepth 4 -name geogrid.exe | head -n 1))
+            cd /work/wps
+            mkdir -p geogrid metgrid
+            ln -sf $WPS_DIR/geogrid/GEOGRID.TBL.ARW geogrid/GEOGRID.TBL
+            ln -sf $WPS_DIR/metgrid/METGRID.TBL.ARW metgrid/METGRID.TBL
+            ln -sf $WPS_DIR/geogrid.exe .
+            ln -sf $WPS_DIR/metgrid.exe .
+            ./geogrid.exe
+            ./metgrid.exe
+            chmod -R a+rwX /work/wps
+          '
+
+      - name: Ajustar níveis verticais detetados no met_em e executar WRF
+        run: |
+          read MET_LVLS SOIL_LVLS < <(python3 -c '
+          import glob; from netCDF4 import Dataset
+          f = sorted(glob.glob("/tmp/wrf_work/wps/met_em.d01.*.nc"))[0]
+          with Dataset(f) as nc:
+              print(nc.dimensions["num_metgrid_levels"].size, nc.dimensions["num_metgrid_soil_levels"].size)
+          ')
+          echo "Níveis metgrid: $MET_LVLS | Níveis solo: $SOIL_LVLS"
+          python3 scripts/gen_namelists.py "$ICON_CYCLE_STR" "${{ inputs.forecast_hours }}" "${{ inputs.resolution }}" /tmp/wrf_work/wps/namelist.wps /tmp/wrf_work/wrf/namelist.input "$MET_LVLS" "$SOIL_LVLS"
+          docker run --rm -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
+            set -e
+            WRF_DIR=$(dirname $(find /comsoftware -maxdepth 4 -name wrf.exe | head -n 1))
+            cd /work/wrf
+            ln -sf $WRF_DIR/* .
+            ln -sf /work/wps/met_em.* .
+            mpirun --allow-run-as-root --use-hwthread-cpus --oversubscribe -np 4 ./real.exe
+            echo "=== real.exe concluído, a iniciar wrf.exe ==="
+            mpirun --allow-run-as-root --use-hwthread-cpus --oversubscribe -np 4 ./wrf.exe
+            tail -n 10 rsl.out.0000
+            chmod -R a+rwX /work/wrf
+          '
+
+      - name: Gerar mapas, sondagens, meteogramas e site interativo
+        run: |
+          mkdir -p _site
+          cp site/index.html _site/index.html
+          python3 scripts/postprocess.py /tmp/wrf_work/wrf _site "${{ inputs.resolution }}" "$ICON_CYCLE_STR"
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Carregar artefacto do site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

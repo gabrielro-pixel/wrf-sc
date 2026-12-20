@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WRF-ICON — Santa Catarina</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --text: #f1f5f9; --muted: #94a3b8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: #020617; padding: 14px 20px; border-bottom: 1px solid #334155; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+    header h1 { margin: 0; font-size: 1.25rem; color: var(--accent); }
+    .meta { font-size: 0.85rem; color: var(--muted); }
+    .container { max-width: 1180px; margin: 16px auto; padding: 0 14px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .tab-btn { background: var(--card); color: var(--text); border: 1px solid #334155; padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    .tab-btn.active { background: var(--accent); color: #020617; border-color: var(--accent); }
+    .panel { background: var(--card); border-radius: 12px; padding: 16px; border: 1px solid #334155; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+    select, button { background: #0f172a; color: var(--text); border: 1px solid #475569; padding: 8px 12px; border-radius: 8px; font-size: 0.92rem; cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    .slider-wrap { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 10px; }
+    input[type=range] { flex: 1; accent-color: var(--accent); }
+    .time-badge { background: #020617; padding: 6px 10px; border-radius: 6px; font-family: monospace; font-size: 0.9rem; color: var(--accent); white-space: nowrap; }
+    .img-box { text-align: center; background: #020617; border-radius: 10px; padding: 8px; }
+    .img-box img { max-width: 100%; height: auto; border-radius: 6px; }
+    .hidden { display: none; }
+    .hint { font-size: 0.8rem; color: var(--muted); margin-top: 8px; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⛈️ WRF-ICON — Santa Catarina</h1>
+    <div class="meta" id="meta-info">A carregar dados da última simulação...</div>
+  </header>
+  <div class="container">
+    <div class="tabs">
+      <button class="tab-btn active" onclick="openTab('maps', this)">🗺️ Mapas SC</button>
+      <button class="tab-btn" onclick="openTab('soundings', this)">🎈 Sondagens &amp; Hodógrafos</button>
+      <button class="tab-btn" onclick="openTab('meteograms', this)">📈 Meteogramas</button>
+    </div>
+
+    <div id="tab-maps" class="panel">
+      <div class="controls">
+        <select id="var-select" onchange="renderMap()"></select>
+        <button onclick="stepTime(-1)">◀ -1h</button>
+        <button id="play-btn" onclick="togglePlay()">▶ Play</button>
+        <button onclick="stepTime(1)">+1h ▶</button>
+        <div class="slider-wrap">
+          <input type="range" id="time-slider" min="0" max="0" value="0" oninput="onSlide(this.value)">
+          <span class="time-badge" id="time-label">--</span>
+        </div>
+      </div>
+      <div class="img-box"><img id="map-img" alt="Mapa WRF-ICON"></div>
+      <div class="hint">Atalhos: setas ◀ ▶ mudam a hora • Espaço inicia/pausa a animação</div>
+    </div>
+
+    <div id="tab-soundings" class="panel hidden">
+      <div class="controls">
+        <select id="city-sound-select" onchange="renderSounding()"></select>
+        <select id="time-sound-select" onchange="renderSounding()"></select>
+      </div>
+      <div class="img-box"><img id="sound-img" alt="Sondagem Skew-T"></div>
+    </div>
+
+    <div id="tab-meteograms" class="panel hidden">
+      <div class="controls">
+        <select id="city-meteo-select" onchange="renderMeteogram()"></select>
+      </div>
+      <div id="meteo-chart" style="width:100%; height:540px;"></div>
+    </div>
+  </div>
+
+  <script>
+    let META = null, METEO = null, curIdx = 0, playTimer = null;
+
+    async function init() {
+      const [mRes, gRes] = await Promise.all([fetch("metadata.json?t=" + Date.now()), fetch("meteograms.json?t=" + Date.now())]);
+      META = await mRes.json();
+      METEO = await gRes.json();
+
+      document.getElementById("meta-info").textContent =
+        `${META.model} • Ciclo ICON: ${META.cycle_utc} • Atualizado: ${META.updated_brt}`;
+
+      const vs = document.getElementById("var-select");
+      META.variables.forEach(v => vs.add(new Option(v.name, v.id)));
+
+      const cs = document.getElementById("city-sound-select");
+      const cm = document.getElementById("city-meteo-select");
+      META.cities.forEach(c => { cs.add(new Option(c.name, c.id)); cm.add(new Option(c.name, c.id)); });
+
+      const ts = document.getElementById("time-sound-select");
+      META.steps.filter(s => s.has_sounding).forEach(s => ts.add(new Option(`+${String(s.idx).padStart(2,'0')}h | ${s.brt}`, s.code)));
+
+      const slider = document.getElementById("time-slider");
+      slider.max = META.steps.length - 1;
+      slider.value = 0;
+      renderMap();
+      renderSounding();
+      renderMeteogram();
+    }
+
+    function renderMap() {
+      if (!META) return;
+      const st = META.steps[curIdx];
+      const v = document.getElementById("var-select").value;
+      document.getElementById("time-label").textContent = `+${String(st.idx).padStart(2,'0')}h | ${st.brt}`;
+      document.getElementById("map-img").src = `maps/${v}/${st.code}.png`;
+    }
+
+    function onSlide(v) { curIdx = parseInt(v, 10); renderMap(); }
+    function stepTime(d) {
+      if (!META) return;
+      curIdx = (curIdx + d + META.steps.length) % META.steps.length;
+      document.getElementById("time-slider").value = curIdx;
+      renderMap();
+    }
+    function togglePlay() {
+      const btn = document.getElementById("play-btn");
+      if (playTimer) { clearInterval(playTimer); playTimer = null; btn.textContent = "▶ Play"; }
+      else { playTimer = setInterval(() => stepTime(1), 650); btn.textContent = "⏸ Pausa"; }
+    }
+
+    function renderSounding() {
+      if (!META) return;
+      const c = document.getElementById("city-sound-select").value;
+      const t = document.getElementById("time-sound-select").value;
+      document.getElementById("sound-img").src = `soundings/${c}/${t}.png`;
+    }
+
+    function renderMeteogram() {
+      if (!METEO) return;
+      const d = METEO[document.getElementById("city-meteo-select").value];
+      const traces = [
+        { x: d.times, y: d.t2, name: "Temp 2 m (°C)", type: "scatter", mode: "lines+markers", line: { color: "#f87171", width: 2.5 }, yaxis: "y" },
+        { x: d.times, y: d.td2, name: "Orvalho 2 m (°C)", type: "scatter", mode: "lines+markers", line: { color: "#34d399", width: 2.2 }, yaxis: "y" },
+        { x: d.times, y: d.rain1h, name: "Chuva (mm/h)", type: "bar", marker: { color: "#38bdf8", opacity: 0.7 }, yaxis: "y2" },
+        { x: d.times, y: d.wind, name: "Vento 10 m (km/h)", type: "scatter", mode: "lines+markers", line: { color: "#fbbf24", width: 2 }, yaxis: "y3" }
+      ];
+      Plotly.newPlot("meteo-chart", traces, {
+        paper_bgcolor: "#0f172a", plot_bgcolor: "#0f172a", font: { color: "#f1f5f9" },
+        title: `Meteograma WRF-ICON — ${d.name}`,
+        hovermode: "x unified",
+        legend: { orientation: "h", y: 1.12 },
+        grid: { rows: 2, columns: 1, pattern: "independent" },
+        yaxis: { title: "°C", domain: [0.55, 1] },
+        yaxis2: { title: "mm/h", domain: [0, 0.43] },
+        yaxis3: { title: "km/h", overlaying: "y2", side: "right" }
+      }, { responsive: true });
+    }
+
+    function openTab(name, btn) {
+      ["maps", "soundings", "meteograms"].forEach(t => document.getElementById("tab-" + t).classList.toggle("hidden", t !== name));
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      if (name === "meteograms") renderMeteogram();
+    }
+
+    document.addEventListener("keydown", e => {
+      if (e.key === "ArrowRight") stepTime(1);
+      else if (e.key === "ArrowLeft") stepTime(-1);
+      else if (e.key === " " && document.activeElement.tagName !== "SELECT") { e.preventDefault(); togglePlay(); }
+    });
+
+    init();
+  </script>
+</body>
+</html>
