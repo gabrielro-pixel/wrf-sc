@@ -1,6 +1,8 @@
 name: WRF-ICON Santa Catarina
 
 on:
+  schedule:
+    - cron: "30 4 * * *" # Diário às 04:30 UTC (01:30 BRT) -> ciclo 00Z em 4km / 24h
   workflow_dispatch:
     inputs:
       resolution:
@@ -42,7 +44,12 @@ concurrency:
 jobs:
   run-wrf-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 340
+    env:
+      RES: ${{ inputs.resolution || '4km' }}
+      FHOURS: ${{ inputs.forecast_hours || '24' }}
+      ICYCLE: ${{ inputs.icon_cycle || 'auto' }}
+      WRF_IMAGE: "dtcenter/wps_wrf@sha256:418e36889e469a1038bf343986116a056f7a4744be4306091ef3d7e44881be63"
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -62,9 +69,9 @@ jobs:
           python3 -m pip install --upgrade pip -q
           pip install -q numpy scipy netCDF4 eccodes matplotlib cartopy metpy
 
-      - name: Cache dos dados geográficos do WPS
+      - name: Restaurar cache dos dados geográficos do WPS
         id: cache-geog
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/wrf_work/geog
           key: wps-geog-low-res-v1
@@ -78,18 +85,26 @@ jobs:
             rm -f /tmp/geog.tar.gz
           fi
 
+      - name: Salvar cache dos dados geográficos do WPS
+        if: steps.cache-geog.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/wrf_work/geog
+          key: wps-geog-low-res-v1
+
       - name: Descarregar ICON Global (DWD v1) e converter para formato WPS
         run: |
-          python3 scripts/icon_to_wps.py "${{ inputs.forecast_hours }}" /tmp/wrf_work/wps "${{ inputs.icon_cycle }}"
+          echo "Configuração: RES=$RES | FHOURS=$FHOURS | ICYCLE=$ICYCLE"
+          python3 scripts/icon_to_wps.py "$FHOURS" /tmp/wrf_work/wps "$ICYCLE"
           CYCLE=$(cat /tmp/wrf_work/wps/cycle_info.txt)
           echo "ICON_CYCLE_STR=$CYCLE" >> $GITHUB_ENV
-          python3 scripts/gen_namelists.py "$CYCLE" "${{ inputs.forecast_hours }}" "${{ inputs.resolution }}" /tmp/wrf_work/wps/namelist.wps /tmp/wrf_work/wrf/namelist.input
+          python3 scripts/gen_namelists.py "$CYCLE" "$FHOURS" "$RES" /tmp/wrf_work/wps/namelist.wps /tmp/wrf_work/wrf/namelist.input
 
       - name: Executar WPS (geogrid + metgrid) no Docker
         run: |
           chmod -R a+rwx /tmp/wrf_work
-          docker pull dtcenter/wps_wrf:latest
-          docker run --rm -e LOCAL_USER_ID=$(id -u) -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
+          docker pull "$WRF_IMAGE"
+          docker run --rm -e LOCAL_USER_ID=$(id -u) -v /tmp/wrf_work:/work "$WRF_IMAGE" bash -c '
             set -e
             GEO_EXE=$(readlink -f "$(find /comsoftware -name geogrid.exe | head -n 1)")
             MET_EXE=$(readlink -f "$(find /comsoftware -name metgrid.exe | head -n 1)")
@@ -110,6 +125,7 @@ jobs:
           sudo chmod -R a+rwX /tmp/wrf_work/wps
 
       - name: Ajustar níveis verticais detetados no met_em e executar WRF
+        timeout-minutes: 255
         run: |
           read MET_LVLS SOIL_LVLS < <(python3 -c '
           import glob
@@ -121,9 +137,9 @@ jobs:
               print(ml, sl)
           ')
           echo "Níveis metgrid: $MET_LVLS | Níveis solo: $SOIL_LVLS"
-          python3 scripts/gen_namelists.py "$ICON_CYCLE_STR" "${{ inputs.forecast_hours }}" "${{ inputs.resolution }}" /tmp/wrf_work/wps/namelist.wps /tmp/wrf_work/wrf/namelist.input "$MET_LVLS" "$SOIL_LVLS"
+          python3 scripts/gen_namelists.py "$ICON_CYCLE_STR" "$FHOURS" "$RES" /tmp/wrf_work/wps/namelist.wps /tmp/wrf_work/wrf/namelist.input "$MET_LVLS" "$SOIL_LVLS"
           chmod -R a+rwx /tmp/wrf_work
-          docker run --rm -e LOCAL_USER_ID=$(id -u) -v /tmp/wrf_work:/work dtcenter/wps_wrf:latest bash -c '
+          docker run --rm -e LOCAL_USER_ID=$(id -u) -v /tmp/wrf_work:/work "$WRF_IMAGE" bash -c '
             set -e
             WRF_DIR=$(dirname "$(find /comsoftware -path "*/run/wrf.exe" | head -n 1)")
             echo "WRF_DIR detetado: $WRF_DIR"
@@ -139,22 +155,72 @@ jobs:
             ls -lh wrfout_d02_*
             tail -n 10 rsl.out.0000
           '
-          sudo chmod -R a+rwX /tmp/wrf_work/wrf
+
+      - name: Validar wrfout e medir Timing for main do rsl.out.0000
+        id: check-wrf
+        if: always()
+        run: |
+          sudo chmod -R a+rwX /tmp/wrf_work/wrf || true
+          python3 - << 'PYEOF'
+          import glob, os, re
+          from netCDF4 import Dataset
+
+          valid = []
+          for p in sorted(glob.glob("/tmp/wrf_work/wrf/wrfout_d02_*")):
+              try:
+                  with Dataset(p) as nc:
+                      _ = nc.variables["Times"][0]
+                      _ = nc.variables["REFL_10CM"][0, 0, 0, 0]
+                  valid.append(p)
+              except Exception as e:
+                  print(f"Removendo wrfout incompleto/corrompido: {p} ({e})")
+                  try:
+                      os.remove(p)
+                  except Exception:
+                      pass
+
+          print(f"wrfout_d02 válidos prontos para pós-processamento: {len(valid)}")
+          rsl = "/tmp/wrf_work/wrf/rsl.out.0000"
+          if os.path.exists(rsl):
+              pat = re.compile(r"Timing for main:.*elapsed seconds")
+              sec_pat = re.compile(r"([0-9.]+)\s+elapsed seconds")
+              total_s = 0.0
+              n_steps = 0
+              for line in open(rsl, errors="ignore"):
+                  if pat.search(line):
+                      m = sec_pat.search(line)
+                      if m:
+                          total_s += float(m.group(1))
+                          n_steps += 1
+              sim_h = max(len(valid) - 1, 1)
+              if total_s > 0:
+                  min_per_h = (total_s / 60.0) / sim_h
+                  print(f"[Benchmark WRF] {n_steps} passos | Total main: {total_s/60.0:.1f} min em {sim_h}h simuladas")
+                  print(f"[Benchmark WRF] Ritmo real: {min_per_h:.2f} min/h simulada | Proj 24h: {min_per_h*24/60:.2f}h | Proj 36h: {min_per_h*36/60:.2f}h")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"has_wrfout={'true' if len(valid) > 0 else 'false'}
+")
+          PYEOF
 
       - name: Gerar mapas, sondagens, meteogramas e site interativo
+        if: always() && steps.check-wrf.outputs.has_wrfout == 'true'
         run: |
           mkdir -p _site
           cp site/index.html _site/index.html
-          python3 scripts/postprocess.py /tmp/wrf_work/wrf _site "${{ inputs.resolution }}" "$ICON_CYCLE_STR"
+          python3 scripts/postprocess.py /tmp/wrf_work/wrf _site "$RES" "$ICON_CYCLE_STR"
 
       - name: Configurar GitHub Pages
+        if: always() && steps.check-wrf.outputs.has_wrfout == 'true'
         uses: actions/configure-pages@v5
 
       - name: Carregar artefacto do site
+        if: always() && steps.check-wrf.outputs.has_wrfout == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: "_site"
 
       - name: Publicar no GitHub Pages
         id: deployment
+        if: always() && steps.check-wrf.outputs.has_wrfout == 'true'
         uses: actions/deploy-pages@v4

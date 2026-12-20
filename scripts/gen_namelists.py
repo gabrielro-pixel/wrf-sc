@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 cycle_str = sys.argv[1].strip()
 run_hours = int(sys.argv[2])
-res_mode = sys.argv[3]
+res_mode = sys.argv[3].strip()
 out_wps = sys.argv[4]
 out_wrf = sys.argv[5]
 num_met_levels = int(sys.argv[6]) if len(sys.argv) > 6 else 19
@@ -18,10 +18,14 @@ if res_mode == "3km":
     dx1, dy1, e_we1, e_sn1 = 9000, 9000, 120, 100
     i_start, j_start, e_we2, e_sn2 = 21, 21, 235, 175
     dx2, dy2, dt_step = 3000, 3000, 45
+    radt1, radt2 = 9, 3
+    min_dt1, min_dt2 = 9, 3
 else:
     dx1, dy1, e_we1, e_sn1 = 12000, 12000, 100, 85
     i_start, j_start, e_we2, e_sn2 = 18, 18, 190, 148
     dx2, dy2, dt_step = 4000, 4000, 60
+    radt1, radt2 = 12, 4
+    min_dt1, min_dt2 = 12, 4
 
 wps_txt = f"""&share
  wrf_core = 'ARW',
@@ -82,10 +86,19 @@ wrf_txt = f"""&time_control
  io_form_restart                     = 2,
  io_form_input                       = 2,
  io_form_boundary                    = 2,
+ nwp_diagnostics                     = 1,
 /
 
 &domains
  time_step                           = {dt_step},
+ use_adaptive_time_step              = .true.,
+ step_to_output_time                 = .true.,
+ target_cfl                          = 1.2, 1.2,
+ target_hcfl                         = 0.84, 0.84,
+ max_step_increase_pct               = 5, 51,
+ starting_time_step                  = -1, -1,
+ max_time_step                       = -1, -1,
+ min_time_step                       = {min_dt1}, {min_dt2},
  max_dom                             = 2,
  e_we                                = {e_we1}, {e_we2},
  e_sn                                = {e_sn1}, {e_sn2},
@@ -110,12 +123,14 @@ wrf_txt = f"""&time_control
  do_radar_ref                        = 1,
  ra_lw_physics                       = 4, 4,
  ra_sw_physics                       = 4, 4,
- radt                                = 15, 15,
+ radt                                = {radt1}, {radt2},
  sf_sfclay_physics                   = 5, 5,
  sf_surface_physics                  = 2, 2,
  bl_pbl_physics                      = 5, 5,
+ bl_mynn_edmf                        = 1, 1,
  bldt                                = 0, 0,
  cu_physics                          = 3, 0,
+ cu_rad_feedback                     = .true., .false.,
  cudt                                = 0, 0,
  num_soil_layers                     = 4,
 /
@@ -150,8 +165,8 @@ wrf_txt = f"""&time_control
 /
 """
 
-with open(out_wps, "w") as f:
+with open(out_wps, "w", encoding="utf-8") as f:
     f.write(wps_txt)
-with open(out_wrf, "w") as f:
+with open(out_wrf, "w", encoding="utf-8") as f:
     f.write(wrf_txt)
-print(f"Namelists gerados (MYNN 2.5 + GF + 40 niveis): {res_mode}, {run_hours}h, {s0} -> {s1}")
+print(f"Namelists gerados (MYNN 2.5 + GF + adaptativo + nwp_diagnostics): {res_mode}, {run_hours}h, {s0} -> {s1}")
