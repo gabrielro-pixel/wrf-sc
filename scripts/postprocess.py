@@ -526,9 +526,9 @@ def processar_hora(args):
         z_agl = np.maximum(0.5 * (ph_stag[:-1] + ph_stag[1:]) - hgt[None, :, :], 5.0)
 
         u_3d_raw = np.asarray(nc.variables["U"][0, :, sl, :], dtype=float)
-        u_3d_m = 0.5 * (u_3d_raw[:, :, BORDA:-BORDA] + u_3d_raw[:, :, BORDA + 1:u_3d_raw.shape[2] - BORDA + 1])
+        u_3d_m = 0.5 * (u_3d_raw[:, :, BORDA:-(BORDA + 1)] + u_3d_raw[:, :, BORDA + 1:-BORDA])
         v_3d_raw = np.asarray(nc.variables["V"][0, :, :, sl], dtype=float)
-        v_3d_m = 0.5 * (v_3d_raw[:, BORDA:-BORDA, :] + v_3d_raw[:, BORDA + 1:v_3d_raw.shape[1] - BORDA + 1, :])
+        v_3d_m = 0.5 * (v_3d_raw[:, BORDA:-(BORDA + 1), :] + v_3d_raw[:, BORDA + 1:-BORDA, :])
         u_3d = u_3d_m * cosa[None, :, :] - v_3d_m * sina[None, :, :]
         v_3d = v_3d_m * cosa[None, :, :] + u_3d_m * sina[None, :, :]
 
