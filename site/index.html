@@ -61,9 +61,9 @@
     <div id="tab-soundings" class="panel hidden">
       <div class="controls">
         <select id="city-sound-select" onchange="renderSounding()"></select>
-        <button onclick="stepSound(-1)">◀ -1h</button>
+        <button onclick="stepSound(-1)">◀ -2h</button>
         <button id="sound-play-btn" onclick="toggleSoundPlay()">▶ Play</button>
-        <button onclick="stepSound(1)">+1h ▶</button>
+        <button onclick="stepSound(1)">+2h ▶</button>
         <div class="slider-wrap">
           <input type="range" id="sound-slider" min="0" max="0" value="0" oninput="onSoundSlide(this.value)">
           <span class="time-badge" id="sound-time-label">--</span>

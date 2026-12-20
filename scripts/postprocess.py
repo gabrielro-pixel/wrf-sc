@@ -755,7 +755,8 @@ def processar_hora(args):
             crtot = float(nc.variables["RAINC"][0, iy, ix] + nc.variables["RAINNC"][0, iy, ix])
             meteo_hora[cid] = {"t2": round(ct2, 1), "td2": round(ctd, 1), "wind": round(cw, 1), "rtot": round(crtot, 2)}
 
-            gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_utc)
+            if idx % 2 == 0:
+                gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_utc)
 
     return (
         idx,
@@ -843,7 +844,7 @@ def main():
     prev_rtot = {cid: None for cid, _, _, _ in CIDADES_SONDAGEM}
 
     for idx, utc_s, brt_s, mdata, _, _, _ in resultados:
-        steps_meta.append({"idx": idx, "code": f"f{idx:02d}", "utc": utc_s, "brt": brt_s, "has_sounding": True})
+        steps_meta.append({"idx": idx, "code": f"f{idx:02d}", "utc": utc_s, "brt": brt_s, "has_sounding": (idx % 2 == 0)})
         for cid, _, _, _ in CIDADES_SONDAGEM:
             d = mdata[cid]
             r1h = max(d["rtot"] - prev_rtot[cid], 0.0) if prev_rtot[cid] is not None else 0.0
