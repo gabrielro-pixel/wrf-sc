@@ -1027,6 +1027,15 @@ def processar_hora(args):
             if idx % 2 == 0:
                 gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_utc)
 
+    ens_pack = {
+        "refl": refl.astype(np.float16),
+        "rain1h": rain_1h.astype(np.float16),
+        "rainacc": rain_tot.astype(np.float16),
+        "mlcape": sev["mlcape"].astype(np.float16),
+        "wspd": wspd.astype(np.float16),
+        "u10": u_kmh.astype(np.float16),
+        "v10": v_kmh.astype(np.float16),
+    }
     return (
         idx,
         dt_utc,
@@ -1035,6 +1044,7 @@ def processar_hora(args):
         sev["scp"].astype(np.float32),
         sev["stp"].astype(np.float32),
         uh_plot.astype(np.float32),
+        ens_pack,
     )
 
 
@@ -1171,7 +1181,7 @@ def main():
     stp_run = np.zeros_like(resultados[0][5], dtype=np.float32)
     uh_run = np.zeros_like(resultados[0][6], dtype=np.float32)
     swath_jobs = []
-    for idx, dt_utc, dt_brt, mdata, scp_h, stp_h, uh_h in resultados:
+    for idx, dt_utc, dt_brt, mdata, scp_h, stp_h, uh_h, _ in resultados:
         scp_run = np.maximum(scp_run, scp_h)
         stp_run = np.maximum(stp_run, stp_h)
         uh_run = np.maximum(uh_run, uh_h)
@@ -1184,7 +1194,7 @@ def main():
     meteograms = {cid: {"name": cname, "times": [], "t2": [], "td2": [], "wind": [], "rain1h": []} for cid, cname, _, _ in CIDADES_SONDAGEM}
     prev_rtot = {cid: None for cid, _, _, _ in CIDADES_SONDAGEM}
 
-    for idx, dt_utc, dt_brt, mdata, _, _, _ in resultados:
+    for idx, dt_utc, dt_brt, mdata, _, _, _, _ in resultados:
         utc_s = dt_utc.strftime("%Y-%m-%d %H:%MZ")
         brt_s = dt_brt.strftime("%d/%m %Hh BRT")
         steps_meta.append({"idx": idx, "code": f"f{idx:02d}", "utc": utc_s, "brt": brt_s, "has_sounding": (idx % 2 == 0)})
@@ -1234,6 +1244,25 @@ def main():
         json.dump(meta, f, ensure_ascii=False, indent=2)
     with open(os.path.join(out_dir, "meteograms.json"), "w", encoding="utf-8") as f:
         json.dump(meteograms, f, ensure_ascii=False)
+    np.savez_compressed(
+        os.path.join(out_dir, "ensemble_fields.npz"),
+        model=np.array(meta["model"]),
+        res_label=np.array(res_label),
+        cycle_utc=np.array(cycle_str),
+        lats=lats.astype(np.float32),
+        lons=lons.astype(np.float32),
+        times_utc=np.array([r[1].strftime("%Y-%m-%d_%H:%M") for r in resultados]),
+        refl=np.stack([r[7]["refl"] for r in resultados], axis=0),
+        rain1h=np.stack([r[7]["rain1h"] for r in resultados], axis=0),
+        rainacc=np.stack([r[7]["rainacc"] for r in resultados], axis=0),
+        mlcape=np.stack([r[7]["mlcape"] for r in resultados], axis=0),
+        wspd=np.stack([r[7]["wspd"] for r in resultados], axis=0),
+        u10=np.stack([r[7]["u10"] for r in resultados], axis=0),
+        v10=np.stack([r[7]["v10"] for r in resultados], axis=0),
+        scp=np.stack([r[4].astype(np.float16) for r in resultados], axis=0),
+        stp=np.stack([r[5].astype(np.float16) for r in resultados], axis=0),
+        uh=np.stack([r[6].astype(np.float16) for r in resultados], axis=0),
+    )
     print(f"Pós-processamento concluído: {len(steps_meta)} horários, {len(CIDADES_SONDAGEM)} cidades e swaths publicados.")
 
 
