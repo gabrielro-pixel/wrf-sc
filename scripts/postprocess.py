@@ -1061,37 +1061,81 @@ def processar_swath_hora(args):
     return idx
 
 
-def gerar_gif_var(args):
+def gerar_mp4_var(args):
     var_id, out_dir = args
+    import shutil
+    import subprocess
     from PIL import Image
+
     pngs = sorted(glob.glob(os.path.join(out_dir, "maps", var_id, "f*.png")))
     if len(pngs) < 2:
-        return var_id
-    frames = []
-    base_size = None
-    for fp in pngs:
-        with Image.open(fp) as im:
-            rgb = im.convert("RGB")
-            if base_size is None:
-                base_size = rgb.size
-            elif rgb.size != base_size:
-                canvas = Image.new("RGB", base_size, (255, 255, 255))
-                canvas.paste(rgb, (0, 0))
-                rgb = canvas
-            frames.append(rgb.convert("P", palette=Image.ADAPTIVE, colors=256))
-    gif_dir = os.path.join(out_dir, "gifs")
-    os.makedirs(gif_dir, exist_ok=True)
-    gif_path = os.path.join(gif_dir, f"{var_id}.gif")
-    durations = [550] * (len(frames) - 1) + [1600]
-    frames[0].save(
-        gif_path,
-        save_all=True,
-        append_images=frames[1:],
-        duration=durations,
-        loop=0,
-        optimize=True,
-    )
-    return var_id
+        return var_id, False
+    if not shutil.which("ffmpeg"):
+        print(f"[AVISO] ffmpeg não encontrado; pulando MP4 de {var_id}.")
+        return var_id, False
+
+    vid_dir = os.path.join(out_dir, "videos")
+    os.makedirs(vid_dir, exist_ok=True)
+    mp4_path = os.path.join(vid_dir, f"{var_id}.mp4")
+    tmp_dir = os.path.join(vid_dir, f".tmp_{var_id}")
+    os.makedirs(tmp_dir, exist_ok=True)
+    list_path = os.path.join(tmp_dir, "list.txt")
+
+    def qpath(path):
+        return os.path.abspath(path).replace("'", "'\\''")
+
+    try:
+        sizes = []
+        for fp in pngs:
+            with Image.open(fp) as im:
+                sizes.append(im.size)
+        max_w = max(w for w, _ in sizes)
+        max_h = max(h for _, h in sizes)
+        tw = max_w + (max_w % 2)
+        th = max_h + (max_h % 2)
+
+        norm_pngs = []
+        for k, (fp, sz) in enumerate(zip(pngs, sizes)):
+            if sz == (tw, th):
+                norm_pngs.append(fp)
+            else:
+                out_fp = os.path.join(tmp_dir, f"pad_{k:03d}.png")
+                with Image.open(fp) as im:
+                    canvas = Image.new("RGB", (tw, th), (255, 255, 255))
+                    ox = (tw - sz[0]) // 2
+                    oy = (th - sz[1]) // 2
+                    canvas.paste(im.convert("RGB"), (ox, oy))
+                    canvas.save(out_fp)
+                norm_pngs.append(out_fp)
+
+        lines = ["ffconcat version 1.0"]
+        for fp in norm_pngs[:-1]:
+            lines.append(f"file '{qpath(fp)}'")
+            lines.append("duration 0.55")
+        last_q = qpath(norm_pngs[-1])
+        lines.append(f"file '{last_q}'")
+        lines.append("duration 1.6")
+        lines.append(f"file '{last_q}'")
+
+        with open(list_path, "w", encoding="utf-8") as lf:
+            lf.write("\n".join(lines) + "\n")
+
+        cmd = [
+            "ffmpeg", "-y",
+            "-f", "concat", "-safe", "0", "-i", list_path,
+            "-vf", "fps=20",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            "-threads", "1",
+            mp4_path,
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print(f"[AVISO] Erro ffmpeg em {var_id}: {res.stderr[-400:]}")
+            return var_id, False
+        return var_id, True
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def main():
@@ -1179,11 +1223,12 @@ def main():
             {"id": "updraft", "name": "Corrente Ascendente Máx. (m/s)"},
         ],
     }
-    gif_jobs = [(v["id"], out_dir) for v in meta["variables"]]
+    mp4_jobs = [(v["id"], out_dir) for v in meta["variables"]]
     with ProcessPoolExecutor(max_workers=4) as ex:
-        list(ex.map(gerar_gif_var, gif_jobs))
+        mp4_ok = dict(ex.map(gerar_mp4_var, mp4_jobs))
     for v in meta["variables"]:
-        v["gif"] = f"gifs/{v['id']}.gif"
+        if mp4_ok.get(v["id"]):
+            v["mp4"] = f"videos/{v['id']}.mp4"
 
     with open(os.path.join(out_dir, "metadata.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)

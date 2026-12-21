@@ -65,7 +65,7 @@ jobs:
       - name: Instalar dependências Python e ecCodes (CCSDS)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libeccodes0 libeccodes-tools libaec0 libgeos-dev libproj-dev bzip2
+          sudo apt-get install -y ffmpeg -qq libeccodes0 libeccodes-tools libaec0 libgeos-dev libproj-dev bzip2
           python3 -m pip install --upgrade pip -q
           pip install -q numpy scipy netCDF4 eccodes matplotlib cartopy metpy
 
