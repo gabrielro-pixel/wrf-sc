@@ -1061,6 +1061,39 @@ def processar_swath_hora(args):
     return idx
 
 
+def gerar_gif_var(args):
+    var_id, out_dir = args
+    from PIL import Image
+    pngs = sorted(glob.glob(os.path.join(out_dir, "maps", var_id, "f*.png")))
+    if len(pngs) < 2:
+        return var_id
+    frames = []
+    base_size = None
+    for fp in pngs:
+        with Image.open(fp) as im:
+            rgb = im.convert("RGB")
+            if base_size is None:
+                base_size = rgb.size
+            elif rgb.size != base_size:
+                canvas = Image.new("RGB", base_size, (255, 255, 255))
+                canvas.paste(rgb, (0, 0))
+                rgb = canvas
+            frames.append(rgb.convert("P", palette=Image.ADAPTIVE, colors=256))
+    gif_dir = os.path.join(out_dir, "gifs")
+    os.makedirs(gif_dir, exist_ok=True)
+    gif_path = os.path.join(gif_dir, f"{var_id}.gif")
+    durations = [550] * (len(frames) - 1) + [1600]
+    frames[0].save(
+        gif_path,
+        save_all=True,
+        append_images=frames[1:],
+        duration=durations,
+        loop=0,
+        optimize=True,
+    )
+    return var_id
+
+
 def main():
     wrf_dir, out_dir, res_label, cycle_str = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
     arqs = sorted(glob.glob(os.path.join(wrf_dir, "wrfout_d02_*")))
@@ -1146,6 +1179,12 @@ def main():
             {"id": "updraft", "name": "Corrente Ascendente Máx. (m/s)"},
         ],
     }
+    gif_jobs = [(v["id"], out_dir) for v in meta["variables"]]
+    with ProcessPoolExecutor(max_workers=4) as ex:
+        list(ex.map(gerar_gif_var, gif_jobs))
+    for v in meta["variables"]:
+        v["gif"] = f"gifs/{v['id']}.gif"
+
     with open(os.path.join(out_dir, "metadata.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     with open(os.path.join(out_dir, "meteograms.json"), "w", encoding="utf-8") as f:
