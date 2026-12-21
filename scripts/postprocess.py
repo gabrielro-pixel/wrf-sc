@@ -8,6 +8,8 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+import matplotlib.patheffects as pe
 from matplotlib.colors import ListedColormap, BoundaryNorm
 from matplotlib.cm import ScalarMappable
 from matplotlib.patches import FancyBboxPatch
@@ -18,17 +20,20 @@ import metpy.calc as mpcalc
 from metpy.plots import SkewT, Hodograph
 from metpy.units import units
 
+BRAND_TITLE = "Meteo Experimental"
+BRAND_WATERMARK = "meteo-experimental • WRF-SC"
+
 CIDADES_MAPA = {
-    "Florianópolis": (-27.60, -48.55, 0.07, -0.02, "left"),
-    "Joinville": (-26.30, -48.85, 0.07, 0.03, "left"),
-    "Blumenau": (-26.92, -49.07, -0.07, 0.04, "right"),
-    "Chapecó": (-27.10, -52.62, 0.07, 0.05, "left"),
-    "S. M. do Oeste": (-26.73, -53.52, 0.06, -0.06, "left"),
-    "Lages": (-27.82, -50.33, 0.07, 0.04, "left"),
-    "São Joaquim": (-28.29, -49.93, -0.07, -0.05, "right"),
-    "Criciúma": (-28.68, -49.37, -0.07, 0.03, "right"),
-    "Imaruí": (-28.34, -48.82, 0.07, 0.05, "left"),
-    "Laguna": (-28.48, -48.78, 0.07, -0.06, "left"),
+    "Florianópolis": (-27.60, -48.55, 0.06, -0.02, "left"),
+    "Joinville": (-26.30, -48.85, 0.06, 0.03, "left"),
+    "Blumenau": (-26.92, -49.07, -0.06, 0.03, "right"),
+    "Chapecó": (-27.10, -52.62, 0.06, 0.04, "left"),
+    "S. M. Oeste": (-26.73, -53.52, 0.05, -0.05, "left"),
+    "Lages": (-27.82, -50.33, 0.06, 0.03, "left"),
+    "S. Joaquim": (-28.29, -49.93, -0.06, -0.04, "right"),
+    "Criciúma": (-28.68, -49.37, -0.06, 0.02, "right"),
+    "Imaruí": (-28.34, -48.82, 0.06, 0.04, "left"),
+    "Laguna": (-28.48, -48.78, 0.06, -0.05, "left"),
 }
 
 CIDADES_SONDAGEM = [
@@ -46,27 +51,98 @@ CIDADES_SONDAGEM = [
     ("smo", "São Miguel do Oeste", -26.73, -53.52),
 ]
 
-RADAR_LEVELS = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70]
-RADAR_COLORS = [
-    "#019ff4", "#0300f4", "#02fd02", "#01c501", "#008e00",
-    "#fdf802", "#e5bc00", "#fd9500", "#fd0000", "#d40000", "#bc0000", "#f800fd"
-]
-RAIN_LEVELS = [0.5, 2, 5, 10, 15, 20, 30, 40, 50, 75, 100, 150]
-RAIN_COLORS = [
-    "#d0f0fd", "#8fd3fe", "#4aa8f8", "#1e6ef0", "#1fd15a", "#0fa838",
-    "#f7e831", "#f5a623", "#f05a1e", "#d91e2a", "#9c1670"
-]
-CAPE_LEVELS = [500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000, 5000]
-CAPE_COLORS = [
-    "#93c5fd", "#38bdf8", "#4ade80", "#facc15", "#fb923c",
-    "#f97316", "#ef4444", "#dc2626", "#a855f7", "#d946ef"
-]
 BORDA = 6
-
 RD = 287.05
 CP = 1004.0
 LV = 2.501e6
 EPS = 0.622
+
+DIAS_PT = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+MESES_PT = ["", "JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+
+
+def fmt_sigma_utc(dt):
+    return f"{dt:%H}Z {DIAS_PT[dt.weekday()]} {dt:%d}{MESES_PT[dt.month]}{dt:%Y}"
+
+
+def build_smooth_scale(anchors, anchor_colors, sub=6):
+    levels = []
+    colors = []
+    rgb = [np.array(mcolors.to_rgb(c)) for c in anchor_colors]
+    for i in range(len(anchors) - 1):
+        a0, a1 = anchors[i], anchors[i + 1]
+        c0, c1 = rgb[i], rgb[i + 1]
+        for j in range(sub):
+            levels.append(a0 + (a1 - a0) * (j / sub))
+            t = (j + 0.5) / sub
+            colors.append(tuple(c0 + (c1 - c0) * t))
+    levels.append(anchors[-1])
+    cmap = ListedColormap(colors)
+    cmap.set_over(anchor_colors[-1])
+    cmap.set_under(anchor_colors[0])
+    norm = BoundaryNorm(levels, len(colors))
+    return levels, cmap, norm
+
+
+SIGMA_DBZ_TICKS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 87.5]
+SIGMA_DBZ_COLORS = [
+    "#7f8fa6", "#5878a3", "#406b8f", "#248f5a", "#1eb832", "#74d922",
+    "#e5e619", "#f5b000", "#f26400", "#e31717", "#9e0000", "#4d0011",
+    "#6b3378", "#9c3cb8", "#5b2fc9", "#3d5a80"
+]
+SIGMA_DBZ_LVLS, SIGMA_DBZ_CMAP, SIGMA_DBZ_NORM = build_smooth_scale(SIGMA_DBZ_TICKS, SIGMA_DBZ_COLORS, sub=6)
+
+RAIN1H_TICKS = [0.2, 1, 2, 5, 10, 15, 20, 30, 40, 50, 75, 100]
+RAINACC_TICKS = [0.5, 2, 5, 10, 15, 20, 30, 40, 50, 75, 100, 150]
+RAIN_ANCHOR_COLS = [
+    "#cfe8fc", "#8cc8fa", "#469cf5", "#1c66e6", "#1bc954", "#0e9933",
+    "#f2e229", "#f59e1d", "#ed5118", "#cc1424", "#8f1266", "#4f0840"
+]
+RAIN1H_LVLS, RAIN1H_CMAP, RAIN1H_NORM = build_smooth_scale(RAIN1H_TICKS, RAIN_ANCHOR_COLS, sub=4)
+RAINACC_LVLS, RAINACC_CMAP, RAINACC_NORM = build_smooth_scale(RAINACC_TICKS, RAIN_ANCHOR_COLS, sub=4)
+
+CAPE_TICKS = [500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000, 5000]
+CAPE_ANCHOR_COLS = [
+    "#93c5fd", "#38bdf8", "#34d399", "#a3e635", "#facc15",
+    "#fb923c", "#f97316", "#ef4444", "#b91c1c", "#a855f7", "#701a75"
+]
+CAPE_LVLS, CAPE_CMAP, CAPE_NORM = build_smooth_scale(CAPE_TICKS, CAPE_ANCHOR_COLS, sub=4)
+
+_GEOMS_CACHE = {}
+
+
+def get_clipped_geoms(lon_min, lon_max, lat_min, lat_max):
+    key = (round(lon_min, 2), round(lon_max, 2), round(lat_min, 2), round(lat_max, 2))
+    if key not in _GEOMS_CACHE:
+        try:
+            from shapely.geometry import box
+            bbox = box(lon_min - 0.6, lat_min - 0.6, lon_max + 0.6, lat_max + 0.6)
+
+            def clip_feat(feat):
+                out = []
+                for g in feat.geometries():
+                    if g.intersects(bbox):
+                        try:
+                            cg = g.intersection(bbox)
+                            if not cg.is_empty:
+                                out.append(cg)
+                        except Exception:
+                            out.append(g)
+                return out
+        except Exception:
+            def clip_feat(feat):
+                return list(feat.geometries())
+
+        estados_feat = cfeature.NaturalEarthFeature(
+            "cultural", "admin_1_states_provinces_lines", "10m", facecolor="none"
+        )
+        _GEOMS_CACHE[key] = {
+            "lakes": clip_feat(cfeature.LAKES.with_scale("10m")),
+            "coast": clip_feat(cfeature.COASTLINE.with_scale("10m")),
+            "states": clip_feat(estados_feat),
+            "borders": clip_feat(cfeature.BORDERS.with_scale("10m")),
+        }
+    return _GEOMS_CACHE[key]
 
 
 def interp_z_level(arr3d, z_agl, h_target):
@@ -217,44 +293,117 @@ def calc_severe_2d(p_pa, t_k, qv, z_agl, dz, u_ms, v_ms, u_grid, v_grid, w_ms, d
     }
 
 
-def desenhar_base(ax, lons, lats, hgt, landmask, relevo_cor=True):
-    ax.set_extent([float(lons.min()), float(lons.max()), float(lats.min()), float(lats.max())], crs=ccrs.PlateCarree())
-    ax.add_feature(cfeature.LAND.with_scale("10m"), facecolor="#f5f3ed", zorder=0)
-    ax.add_feature(cfeature.OCEAN.with_scale("10m"), facecolor="#d8e8f6", zorder=0)
-    hgt_terra = np.where(landmask > 0.5, hgt, np.nan)
-    if relevo_cor:
-        ax.contourf(
-            lons, lats, hgt_terra,
-            levels=[200, 500, 800, 1100, 1400, 1800],
-            colors=["#ece8dc", "#e2dac6", "#d5c8ad", "#c7b593", "#b8a17a"],
-            extend="max", alpha=0.45, transform=ccrs.PlateCarree(), zorder=1
+def render_sigma_map(
+    var_id, idx, out_dir, res_label, init_utc, dt_utc, dt_brt,
+    lons, lats, plot_fn, cmap, norm, ticks,
+    var_header, min_str, max_str,
+    u_kmh=None, v_kmh=None, step_barbs=8,
+    barbs_on_top=False, cb_spacing="uniform", sub_line=None
+):
+    lon_min, lon_max = float(lons.min()), float(lons.max())
+    lat_min, lat_max = float(lats.min()), float(lats.max())
+    lat_span = max(lat_max - lat_min, 0.1)
+    lon_span = max(lon_max - lon_min, 0.1)
+
+    fig_w = 10.6
+    margin_x = 0.14
+    header_h = 0.58
+    footer_h = 0.58
+    map_w = fig_w - 2.0 * margin_x
+    map_h = map_w * (lat_span / lon_span)
+    fig_h = header_h + map_h + footer_h
+
+    fig = plt.figure(figsize=(fig_w, fig_h), dpi=135, facecolor="#ffffff")
+    ax = fig.add_axes(
+        [margin_x / fig_w, footer_h / fig_h, map_w / fig_w, map_h / fig_h],
+        projection=ccrs.PlateCarree()
+    )
+    ax.set_extent([lon_min, lon_max, lat_min, lat_max], crs=ccrs.PlateCarree())
+    ax.set_facecolor("#ffffff")
+
+    if u_kmh is not None and v_kmh is not None:
+        b_col = "#475569" if barbs_on_top else "#b8c0ca"
+        b_alp = 0.48 if barbs_on_top else 0.85
+        b_z = 4.5 if barbs_on_top else 2.0
+        ax.barbs(
+            lons[::step_barbs, ::step_barbs], lats[::step_barbs, ::step_barbs],
+            u_kmh[::step_barbs, ::step_barbs], v_kmh[::step_barbs, ::step_barbs],
+            length=4.7, linewidth=0.52, color=b_col, alpha=b_alp,
+            transform=ccrs.PlateCarree(), zorder=b_z
         )
-    ax.contour(lons, lats, hgt_terra, levels=[600, 1100], colors="#6e6456", linewidths=0.4, alpha=0.42, transform=ccrs.PlateCarree(), zorder=3)
 
-    estados = cfeature.NaturalEarthFeature("cultural", "admin_1_states_provinces_lines", "10m", facecolor="none")
-    fronteiras = cfeature.BORDERS.with_scale("10m")
-    costa = cfeature.COASTLINE.with_scale("10m")
+    plot_fn(ax)
 
-    ax.add_feature(costa, edgecolor="white", linewidth=2.6, zorder=5)
-    ax.add_feature(estados, edgecolor="white", linewidth=2.8, zorder=5)
-    ax.add_feature(fronteiras, edgecolor="white", linewidth=3.0, zorder=5)
+    geoms = get_clipped_geoms(lon_min, lon_max, lat_min, lat_max)
+    if geoms["lakes"]:
+        ax.add_geometries(geoms["lakes"], ccrs.PlateCarree(), facecolor="#ffffff", edgecolor="#1e293b", linewidth=0.55, zorder=5.8)
+    ax.add_geometries(geoms["states"], ccrs.PlateCarree(), facecolor="none", edgecolor="#1e293b", linewidth=0.78, zorder=6.0)
+    ax.add_geometries(geoms["coast"], ccrs.PlateCarree(), facecolor="none", edgecolor="#0f172a", linewidth=0.95, zorder=6.2)
+    ax.add_geometries(geoms["borders"], ccrs.PlateCarree(), facecolor="none", edgecolor="#000000", linewidth=1.18, zorder=6.4)
 
-    ax.add_feature(costa, edgecolor="#111111", linewidth=1.35, zorder=6)
-    ax.add_feature(estados, edgecolor="#0f172a", linewidth=1.45, zorder=6)
-    ax.add_feature(fronteiras, edgecolor="#000000", linewidth=1.65, zorder=6)
-
-    gl = ax.gridlines(draw_labels=True, linewidth=0.35, color="gray", alpha=0.35, linestyle=":")
-    gl.top_labels = False
-    gl.right_labels = False
-
+    halo = [pe.withStroke(linewidth=2.0, foreground="#ffffff")]
     for nome, (clat, clon, dx, dy, ha) in CIDADES_MAPA.items():
-        if lats.min() + 0.05 <= clat <= lats.max() - 0.05 and lons.min() + 0.05 <= clon <= lons.max() - 0.05:
-            ax.plot(clon, clat, "ko", markersize=3.2, markeredgecolor="white", markeredgewidth=0.5, transform=ccrs.PlateCarree(), zorder=7)
+        if lat_min + 0.08 <= clat <= lat_max - 0.08 and lon_min + 0.08 <= clon <= lon_max - 0.08:
+            ax.plot(clon, clat, "o", markersize=2.3, color="#1f2937", markeredgecolor="#ffffff", markeredgewidth=0.45, transform=ccrs.PlateCarree(), zorder=7.0)
             ax.text(
-                clon + dx, clat + dy, nome, fontsize=6.9, fontweight="bold", ha=ha, va="center",
-                color="#0f172a", transform=ccrs.PlateCarree(), zorder=7,
-                bbox=dict(boxstyle="round,pad=0.14", facecolor="white", alpha=0.80, edgecolor="none")
+                clon + dx, clat + dy, nome, fontsize=6.6, fontweight="bold", ha=ha, va="center",
+                color="#1f2937", transform=ccrs.PlateCarree(), zorder=7.2, path_effects=halo
             )
+
+    ax.text(
+        0.992, 0.012, BRAND_WATERMARK, transform=ax.transAxes,
+        ha="right", va="bottom", fontsize=10.2, fontweight="bold", color="#1e293b",
+        zorder=8.5,
+        bbox=dict(boxstyle="square,pad=0.18", facecolor="#ffffff", edgecolor="none", alpha=0.86)
+    )
+
+    for sp in ax.spines.values():
+        sp.set_edgecolor("#111827")
+        sp.set_linewidth(1.05)
+        sp.set_zorder(10)
+
+    x_left = margin_x / fig_w
+    x_right = 1.0 - margin_x / fig_w
+    fig.text(
+        x_left, 1.0 - 0.08 / fig_h,
+        f"WRF/ICON {res_label} | {var_header}",
+        ha="left", va="top", fontsize=10.8, fontweight="bold", color="#111827"
+    )
+    if sub_line is None:
+        sub_line = f"Init: {fmt_sigma_utc(init_utc)} -- [{idx:02d}]hr -- Valid: {fmt_sigma_utc(dt_utc)} ({dt_brt:%H:%M} BRT)"
+    fig.text(
+        x_left, 1.0 - 0.31 / fig_h,
+        sub_line,
+        ha="left", va="top", fontsize=9.6, fontweight="bold", color="#1f2937"
+    )
+    fig.text(
+        x_right, 1.0 - 0.13 / fig_h,
+        BRAND_TITLE,
+        ha="right", va="top", fontsize=14.2, fontweight="bold", color="#24487e"
+    )
+
+    mm_box_w = 1.38
+    cax = fig.add_axes([
+        margin_x / fig_w,
+        0.24 / fig_h,
+        (map_w - mm_box_w) / fig_w,
+        0.24 / fig_h
+    ])
+    sm = ScalarMappable(cmap=cmap, norm=norm)
+    sm.set_array([])
+    cb = fig.colorbar(sm, cax=cax, orientation="horizontal", ticks=ticks, spacing=cb_spacing)
+    cb.outline.set_edgecolor("#111827")
+    cb.outline.set_linewidth(0.8)
+    cb.ax.tick_params(labelsize=7.8, length=2.5, width=0.7, pad=2, colors="#111827")
+    cb.ax.set_xticklabels([f"{t:g}" for t in ticks], fontweight="semibold")
+
+    fig.text(x_right, 0.43 / fig_h, f"MIN: {min_str}", ha="right", va="center", fontsize=9.1, fontweight="bold", color="#111827")
+    fig.text(x_right, 0.21 / fig_h, f"MAX: {max_str}", ha="right", va="center", fontsize=9.1, fontweight="bold", color="#111827")
+
+    path = os.path.join(out_dir, "maps", var_id, f"f{idx:02d}.png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fig.savefig(path, dpi=135, facecolor="#ffffff", bbox_inches="tight", pad_inches=0.05)
+    plt.close(fig)
 
 
 def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_utc):
@@ -664,7 +813,7 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     plt.close(fig)
 
 def processar_hora(args):
-    idx, arq, arq_ant, out_dir, res_label = args
+    idx, arq, arq_ant, out_dir, res_label, init_utc = args
     sl = slice(BORDA, -BORDA)
     with Dataset(arq) as nc:
         nc.set_auto_mask(False)
@@ -677,7 +826,6 @@ def processar_hora(args):
         lats = np.asarray(nc.variables["XLAT"][0, sl, sl], dtype=float)
         lons = np.asarray(nc.variables["XLONG"][0, sl, sl], dtype=float)
         hgt = np.asarray(nc.variables["HGT"][0, sl, sl], dtype=float)
-        lmask = np.asarray(nc.variables["LANDMASK"][0, sl, sl], dtype=float)
         cosa = np.asarray(nc.variables["COSALPHA"][0, sl, sl], dtype=float)
         sina = np.asarray(nc.variables["SINALPHA"][0, sl, sl], dtype=float)
 
@@ -685,7 +833,7 @@ def processar_hora(args):
         v10_raw = np.asarray(nc.variables["V10"][0, sl, sl], dtype=float)
         u_ms10 = u10_raw * cosa - v10_raw * sina
         v_ms10 = v10_raw * cosa + u10_raw * sina
-        u_kt, v_kt = u_ms10 * 1.94384, v_ms10 * 1.94384
+        u_kmh, v_kmh = u_ms10 * 3.6, v_ms10 * 3.6
 
         rain_tot = np.asarray(nc.variables["RAINC"][0, sl, sl] + nc.variables["RAINNC"][0, sl, sl], dtype=float)
         refl = np.max(np.asarray(nc.variables["REFL_10CM"][0, :, sl, sl], dtype=float), axis=0)
@@ -722,23 +870,22 @@ def processar_hora(args):
         sev = calc_severe_2d(p_pa, t_k, qv, z_agl, dz, u_3d, v_3d, u_3d_m, v_3d_m, w_ms, dx_m, dy_m)
         uh_plot = sev["uh"]
 
-        tag_radar = tag_wind = tag_updraft = tag_uh = ""
+        tag_wind = tag_updraft = tag_uh = ""
         if idx == 1:
             diag_ok = [v for v in ("REFD_MAX", "W_UP_MAX", "WSPD10MAX", "UP_HELI_MAX", "UP_HELI_MIN") if v in nc.variables]
             print(f"[nwp_diagnostics f01] Variaveis presentes: {diag_ok}")
 
         if idx > 0:
-            # Radar principal mantido instantaneo (REFL_10CM) para comparacao direta com radar real
             if "W_UP_MAX" in nc.variables:
                 wmax = np.maximum(wmax, np.asarray(nc.variables["W_UP_MAX"][0, sl, sl], dtype=float))
-                tag_updraft = " • máx 1h"
+                tag_updraft = " (máx 1h)"
             if "WSPD10MAX" in nc.variables:
                 wspd = np.maximum(wspd, np.asarray(nc.variables["WSPD10MAX"][0, sl, sl], dtype=float) * 3.6)
-                tag_wind = " • máx 1h"
+                tag_wind = " (máx 1h)"
             if "UP_HELI_MIN" in nc.variables:
                 uh_min_hs = np.maximum(-np.asarray(nc.variables["UP_HELI_MIN"][0, sl, sl], dtype=float), 0.0)
                 uh_plot = np.maximum(uh_plot, uh_min_hs)
-                tag_uh = " • máx 1h"
+                tag_uh = " (máx 1h)"
 
         rain_1h = np.zeros_like(rain_tot)
         if arq_ant is not None:
@@ -747,130 +894,122 @@ def processar_hora(args):
                 rprev = np.asarray(nc_ant.variables["RAINC"][0, sl, sl] + nc_ant.variables["RAINNC"][0, sl, sl], dtype=float)
                 rain_1h = np.maximum(rain_tot - rprev, 0.0)
 
-        step_barbs = max(7, lons.shape[1] // 20)
+        step_barbs = max(6, lons.shape[1] // 26)
 
-        def salvar_mapa(var_id, func_plot, titulo, relevo_cor=True, mostrar_barbs=True):
-            fig = plt.figure(figsize=(8.8, 6.3), dpi=120)
-            ax = plt.axes(projection=ccrs.PlateCarree())
-            desenhar_base(ax, lons, lats, hgt, lmask, relevo_cor=relevo_cor)
-            func_plot(ax)
-            if mostrar_barbs:
-                ax.barbs(
-                    lons[::step_barbs, ::step_barbs], lats[::step_barbs, ::step_barbs],
-                    u_kt[::step_barbs, ::step_barbs], v_kt[::step_barbs, ::step_barbs],
-                    length=4.4, linewidth=0.5, color="#1e293b", alpha=0.78,
-                    transform=ccrs.PlateCarree(), zorder=4
-                )
-            ax.set_title(titulo, fontsize=9.5, fontweight="bold")
-            plt.tight_layout()
-            path = os.path.join(out_dir, "maps", var_id, f"f{idx:02d}.png")
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            fig.savefig(path, bbox_inches="tight")
-            plt.close(fig)
+        def save_var(var_id, plot_fn, cmap, norm, ticks, var_header, min_str, max_str, barbs_on_top=False, cb_spacing="uniform"):
+            render_sigma_map(
+                var_id, idx, out_dir, res_label, init_utc, dt_utc, dt_brt,
+                lons, lats, plot_fn, cmap, norm, ticks,
+                var_header, min_str, max_str,
+                u_kmh=u_kmh, v_kmh=v_kmh, step_barbs=step_barbs,
+                barbs_on_top=barbs_on_top, cb_spacing=cb_spacing
+            )
 
         def p_radar(ax):
-            cmap, norm = ListedColormap(RADAR_COLORS), BoundaryNorm(RADAR_LEVELS, len(RADAR_COLORS))
-            if np.nanmax(refl) >= RADAR_LEVELS[0]:
-                ax.contourf(lons, lats, refl, levels=RADAR_LEVELS, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.86)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=RADAR_LEVELS, extend="max").set_label("dBZ")
+            if np.nanmax(refl) >= SIGMA_DBZ_TICKS[0]:
+                ax.contourf(
+                    lons, lats, refl, levels=SIGMA_DBZ_LVLS,
+                    cmap=SIGMA_DBZ_CMAP, norm=SIGMA_DBZ_NORM,
+                    extend="max", transform=ccrs.PlateCarree(), zorder=3.0
+                )
+            if np.nanmax(uh_plot) >= 25.0:
+                ax.contourf(
+                    lons, lats, uh_plot, levels=[45.0, 9999.0],
+                    colors=["#000000"], alpha=0.52,
+                    transform=ccrs.PlateCarree(), zorder=4.0
+                )
+                ax.contour(
+                    lons, lats, uh_plot, levels=[25.0, 50.0, 75.0, 125.0],
+                    colors="#000000", linewidths=[1.35, 1.6, 1.85, 2.1],
+                    transform=ccrs.PlateCarree(), zorder=4.8
+                )
+
+        r_min = max(float(np.nanmin(refl)), -20.0)
+        r_max = float(np.nanmax(refl))
+        save_var(
+            "radar", p_radar, SIGMA_DBZ_CMAP, SIGMA_DBZ_NORM, SIGMA_DBZ_TICKS,
+            "Refletividade [dBZ], UH [<-25 m²/s²] e Vento 10m [km/h]",
+            f"{r_min:+.1f}", f"{r_max:+.1f}"
+        )
 
         def p_rain1h(ax):
-            lv = [0.2, 1, 2, 5, 10, 15, 20, 30, 40, 50, 75, 100]
-            cmap, norm = ListedColormap(RAIN_COLORS), BoundaryNorm(lv, len(RAIN_COLORS))
-            if np.nanmax(rain_1h) >= lv[0]:
-                ax.contourf(lons, lats, rain_1h, levels=lv, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.88)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=lv, extend="max").set_label("mm/h")
+            if np.nanmax(rain_1h) >= RAIN1H_TICKS[0]:
+                ax.contourf(lons, lats, rain_1h, levels=RAIN1H_LVLS, cmap=RAIN1H_CMAP, norm=RAIN1H_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("rain1h", p_rain1h, RAIN1H_CMAP, RAIN1H_NORM, RAIN1H_TICKS, "Chuva Horária [mm/h] e Vento 10m [km/h]", f"{np.nanmin(rain_1h):.1f}", f"{np.nanmax(rain_1h):.1f}")
 
         def p_rainacc(ax):
-            cmap, norm = ListedColormap(RAIN_COLORS), BoundaryNorm(RAIN_LEVELS, len(RAIN_COLORS))
-            if np.nanmax(rain_tot) >= RAIN_LEVELS[0]:
-                ax.contourf(lons, lats, rain_tot, levels=RAIN_LEVELS, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.88)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=RAIN_LEVELS, extend="max").set_label("mm")
+            if np.nanmax(rain_tot) >= RAINACC_TICKS[0]:
+                ax.contourf(lons, lats, rain_tot, levels=RAINACC_LVLS, cmap=RAINACC_CMAP, norm=RAINACC_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("rainacc", p_rainacc, RAINACC_CMAP, RAINACC_NORM, RAINACC_TICKS, "Chuva Acumulada [mm] e Vento 10m [km/h]", f"{np.nanmin(rain_tot):.1f}", f"{np.nanmax(rain_tot):.1f}")
 
         def p_mlcape(ax):
-            cmap = ListedColormap(CAPE_COLORS)
-            cmap.set_over("#831843")
-            norm = BoundaryNorm(CAPE_LEVELS, len(CAPE_COLORS))
-            if np.nanmax(sev["mlcape"]) >= CAPE_LEVELS[0]:
-                ax.contourf(lons, lats, sev["mlcape"], levels=CAPE_LEVELS, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.86)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=CAPE_LEVELS, extend="max").set_label("J/kg (500+)")
+            if np.nanmax(sev["mlcape"]) >= CAPE_TICKS[0]:
+                ax.contourf(lons, lats, sev["mlcape"], levels=CAPE_LVLS, cmap=CAPE_CMAP, norm=CAPE_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("mlcape", p_mlcape, CAPE_CMAP, CAPE_NORM, CAPE_TICKS, "MLCAPE 100 hPa [J/kg] e Vento 10m [km/h]", f"{np.nanmin(sev['mlcape']):.0f}", f"{np.nanmax(sev['mlcape']):.0f}")
 
+        shr_lv = [15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80]
+        shr_cmap = plt.get_cmap("YlOrRd")
+        shr_norm = BoundaryNorm(shr_lv, shr_cmap.N)
         def p_shear(ax):
-            lv = [15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80]
-            cmap = plt.get_cmap("YlOrRd")
-            norm = BoundaryNorm(lv, cmap.N)
-            if np.nanmax(sev["shr6_kt"]) >= lv[0]:
-                ax.contourf(lons, lats, sev["shr6_kt"], levels=lv, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.84)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=lv, extend="max").set_label("kt")
+            if np.nanmax(sev["shr6_kt"]) >= shr_lv[0]:
+                ax.contourf(lons, lats, sev["shr6_kt"], levels=shr_lv, cmap=shr_cmap, norm=shr_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("shear06", p_shear, shr_cmap, shr_norm, shr_lv, "Cisalhamento 0–6 km [kt] e Vento 10m [km/h]", f"{np.nanmin(sev['shr6_kt']):.0f}", f"{np.nanmax(sev['shr6_kt']):.0f}", barbs_on_top=True)
 
+        scp_lv = [0.5, 1, 2, 4, 6, 8, 10, 14, 18, 24]
+        scp_cmap = plt.get_cmap("inferno_r")
+        scp_norm = BoundaryNorm(scp_lv, scp_cmap.N)
         def p_scp(ax):
-            lv = [0.5, 1, 2, 4, 6, 8, 10, 14, 18, 24]
-            cmap = plt.get_cmap("inferno_r")
-            norm = BoundaryNorm(lv, cmap.N)
-            if np.nanmax(sev["scp"]) >= lv[0]:
-                ax.contourf(lons, lats, sev["scp"], levels=lv, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.86)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=lv, extend="max").set_label("SCP (HS)")
+            if np.nanmax(sev["scp"]) >= scp_lv[0]:
+                ax.contourf(lons, lats, sev["scp"], levels=scp_lv, cmap=scp_cmap, norm=scp_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("scp", p_scp, scp_cmap, scp_norm, scp_lv, "SCP Horário [HS] e Vento 10m [km/h]", f"{np.nanmin(sev['scp']):.1f}", f"{np.nanmax(sev['scp']):.1f}")
 
+        stp_lv = [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10]
+        stp_cmap = plt.get_cmap("magma_r")
+        stp_norm = BoundaryNorm(stp_lv, stp_cmap.N)
         def p_stp(ax):
-            lv = [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10]
-            cmap = plt.get_cmap("magma_r")
-            norm = BoundaryNorm(lv, cmap.N)
-            if np.nanmax(sev["stp"]) >= lv[0]:
-                ax.contourf(lons, lats, sev["stp"], levels=lv, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.88)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=lv, extend="max").set_label("STP (HS)")
+            if np.nanmax(sev["stp"]) >= stp_lv[0]:
+                ax.contourf(lons, lats, sev["stp"], levels=stp_lv, cmap=stp_cmap, norm=stp_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("stp", p_stp, stp_cmap, stp_norm, stp_lv, "STP Horário [HS] e Vento 10m [km/h]", f"{np.nanmin(sev['stp']):.2f}", f"{np.nanmax(sev['stp']):.2f}")
 
+        uh_lv = [15, 25, 40, 60, 80, 100, 150, 200, 300]
+        uh_cmap = plt.get_cmap("plasma_r")
+        uh_norm = BoundaryNorm(uh_lv, uh_cmap.N)
         def p_uh(ax):
-            lv = [15, 25, 40, 60, 80, 100, 150, 200, 300]
-            cmap = plt.get_cmap("plasma_r")
-            norm = BoundaryNorm(lv, cmap.N)
-            if np.nanmax(uh_plot) >= lv[0]:
-                ax.contourf(lons, lats, uh_plot, levels=lv, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.88)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=lv, extend="max").set_label("m²/s² (|UH| ciclônica)")
+            if np.nanmax(uh_plot) >= uh_lv[0]:
+                ax.contourf(lons, lats, uh_plot, levels=uh_lv, cmap=uh_cmap, norm=uh_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("uh", p_uh, uh_cmap, uh_norm, uh_lv, f"|UH| 2–5 km Ciclônica [m²/s²]{tag_uh} e Vento 10m [km/h]", f"{np.nanmin(uh_plot):.0f}", f"{np.nanmax(uh_plot):.0f}")
 
+        t2_ticks = [4, 8, 12, 16, 20, 24, 28, 32, 36, 40]
+        t2_lv = np.arange(4, 41, 1.0)
+        t2_cmap = plt.get_cmap("turbo")
+        t2_norm = BoundaryNorm(t2_lv, t2_cmap.N)
         def p_t2(ax):
-            cf = ax.contourf(lons, lats, t2, levels=np.arange(4, 41, 1.5), cmap="turbo", extend="both", transform=ccrs.PlateCarree(), zorder=2, alpha=0.85)
-            plt.colorbar(cf, ax=ax, shrink=0.82, pad=0.02).set_label("°C")
+            ax.contourf(lons, lats, t2, levels=t2_lv, cmap=t2_cmap, norm=t2_norm, extend="both", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("t2", p_t2, t2_cmap, t2_norm, t2_ticks, "Temperatura 2m [°C] e Vento 10m [km/h]", f"{np.nanmin(t2):+.1f}", f"{np.nanmax(t2):+.1f}", barbs_on_top=True, cb_spacing="proportional")
 
+        td_ticks = [4, 8, 12, 14, 16, 18, 20, 22, 24, 26, 28]
+        td_lv = np.arange(4, 29, 1.0)
+        td_cmap = plt.get_cmap("YlGn")
+        td_norm = BoundaryNorm(td_lv, td_cmap.N)
         def p_td2(ax):
-            cf = ax.contourf(lons, lats, td2, levels=np.arange(4, 28, 1.0), cmap="YlGn", extend="both", transform=ccrs.PlateCarree(), zorder=2, alpha=0.88)
-            plt.colorbar(cf, ax=ax, shrink=0.82, pad=0.02).set_label("°C")
+            ax.contourf(lons, lats, td2, levels=td_lv, cmap=td_cmap, norm=td_norm, extend="both", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("td2", p_td2, td_cmap, td_norm, td_ticks, "Ponto de Orvalho 2m [°C] e Vento 10m [km/h]", f"{np.nanmin(td2):+.1f}", f"{np.nanmax(td2):+.1f}", barbs_on_top=True, cb_spacing="proportional")
 
+        w_lv = [5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 90]
+        w_cmap = plt.get_cmap("plasma")
+        w_norm = BoundaryNorm(w_lv, w_cmap.N)
         def p_wind(ax):
-            cf = ax.contourf(lons, lats, wspd, levels=[5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 90], cmap="plasma", extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.85)
-            plt.colorbar(cf, ax=ax, shrink=0.82, pad=0.02).set_label("km/h")
+            ax.contourf(lons, lats, wspd, levels=w_lv, cmap=w_cmap, norm=w_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("wind", p_wind, w_cmap, w_norm, w_lv, f"Vento 10m [km/h]{tag_wind}", f"{np.nanmin(wspd):.1f}", f"{np.nanmax(wspd):.1f}", barbs_on_top=True)
 
+        up_lv = [0.5, 1, 2, 4, 6, 8, 12, 16, 20, 25]
+        up_cmap = plt.get_cmap("magma_r")
+        up_norm = BoundaryNorm(up_lv, up_cmap.N)
         def p_updraft(ax):
-            lv = [0.5, 1, 2, 4, 6, 8, 12, 16, 20, 25]
-            cmap = plt.get_cmap("magma_r")
-            norm = BoundaryNorm(lv, cmap.N)
-            if np.nanmax(wmax) >= lv[0]:
-                ax.contourf(lons, lats, wmax, levels=lv, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.88)
-            sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-            plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=lv, extend="max").set_label("m/s")
+            if np.nanmax(wmax) >= up_lv[0]:
+                ax.contourf(lons, lats, wmax, levels=up_lv, cmap=up_cmap, norm=up_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("updraft", p_updraft, up_cmap, up_norm, up_lv, f"Corrente Ascendente Máx. [m/s]{tag_updraft} e Vento 10m [km/h]", f"{np.nanmin(wmax):.1f}", f"{np.nanmax(wmax):.1f}")
 
-        tag = f"WRF-ICON {res_label} | {dt_brt:%d/%m %H:%M} BRT ({dt_utc:%H}Z)"
-        salvar_mapa("radar", p_radar, f"Radar Simulado (dBZ{tag_radar}) — {tag} | Máx: {np.nanmax(refl):.1f} dBZ")
-        salvar_mapa("rain1h", p_rain1h, f"Chuva Horária (mm/h) — {tag} | Máx: {np.nanmax(rain_1h):.1f} mm/h")
-        salvar_mapa("rainacc", p_rainacc, f"Chuva Acumulada (mm) — {tag} | Máx: {np.nanmax(rain_tot):.1f} mm")
-        salvar_mapa("mlcape", p_mlcape, f"MLCAPE 500+ J/kg (100 hPa) — {tag} | Máx: {np.nanmax(sev['mlcape']):.0f} J/kg", relevo_cor=True)
-        salvar_mapa("shear06", p_shear, f"Cisalhamento 0–6 km (kt) — {tag} | Máx: {np.nanmax(sev['shr6_kt']):.0f} kt", relevo_cor=False)
-        salvar_mapa("scp", p_scp, f"SCP — Horário (HS) — {tag} | Máx: {np.nanmax(sev['scp']):.1f}")
-        salvar_mapa("stp", p_stp, f"STP — Horário (HS) — {tag} | Máx: {np.nanmax(sev['stp']):.2f}")
-        salvar_mapa("uh", p_uh, f"UH 2–5 km Ciclônica (HS{tag_uh}) — {tag} | Máx: {np.nanmax(uh_plot):.0f} m²/s²")
-        salvar_mapa("t2", p_t2, f"Temperatura 2 m (°C) — {tag} | {np.nanmin(t2):.1f}° a {np.nanmax(t2):.1f}°C", relevo_cor=False)
-        salvar_mapa("td2", p_td2, f"Ponto de Orvalho 2 m (°C) — {tag} | Máx: {np.nanmax(td2):.1f}°C", relevo_cor=False)
-        salvar_mapa("wind", p_wind, f"Vento 10 m (km/h{tag_wind}) — {tag} | Máx: {np.nanmax(wspd):.1f} km/h", relevo_cor=False)
-        salvar_mapa("updraft", p_updraft, f"Corrente Ascendente Máx. (m/s{tag_updraft}) — {tag} | Pico: {np.nanmax(wmax):.1f} m/s")
-
-        # Meteogramas e sondagens em TODAS as horas e 12 cidades
         lats_full = np.asarray(nc.variables["XLAT"][0], dtype=float)
         lons_full = np.asarray(nc.variables["XLONG"][0], dtype=float)
         meteo_hora = {}
@@ -890,8 +1029,8 @@ def processar_hora(args):
 
     return (
         idx,
-        dt_utc.strftime("%Y-%m-%d %H:%MZ"),
-        dt_brt.strftime("%d/%m %Hh BRT"),
+        dt_utc,
+        dt_brt,
         meteo_hora,
         sev["scp"].astype(np.float32),
         sev["stp"].astype(np.float32),
@@ -900,28 +1039,25 @@ def processar_hora(args):
 
 
 def processar_swath_hora(args):
-    idx, brt_s, scp_acc, stp_acc, uh_acc, lons, lats, hgt, lmask, out_dir, res_label = args
+    idx, init_utc, dt_utc, dt_brt, scp_acc, stp_acc, uh_acc, lons, lats, out_dir, res_label = args
     specs = [
-        ("scp_max", scp_acc, [0.5, 1, 2, 4, 6, 8, 10, 14, 18, 24], "inferno_r", "SCP Máx. (HS)", f"SCP Máx. Acumulado (00–{idx:02d}h) — WRF-ICON {res_label} | até {brt_s} | Pico: {np.nanmax(scp_acc):.1f}"),
-        ("stp_max", stp_acc, [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10], "magma_r", "STP Máx. (HS)", f"STP Máx. Acumulado (00–{idx:02d}h) — WRF-ICON {res_label} | até {brt_s} | Pico: {np.nanmax(stp_acc):.2f}"),
-        ("uh_max", uh_acc, [15, 25, 40, 60, 80, 100, 150, 200, 300], "plasma_r", "m²/s² (|UH| máx.)", f"UH 2–5 km Máx. Acumulada (00–{idx:02d}h) — WRF-ICON {res_label} | até {brt_s} | Pico: {np.nanmax(uh_acc):.0f} m²/s²"),
+        ("scp_max", scp_acc, [0.5, 1, 2, 4, 6, 8, 10, 14, 18, 24], "inferno_r", f"SCP Máx. Acumulado / Swath (00–{idx:02d}h) [HS]", ".1f"),
+        ("stp_max", stp_acc, [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10], "magma_r", f"STP Máx. Acumulado / Swath (00–{idx:02d}h) [HS]", ".2f"),
+        ("uh_max", uh_acc, [15, 25, 40, 60, 80, 100, 150, 200, 300], "plasma_r", f"|UH| 2–5 km Máx. Acumulada / Swath (00–{idx:02d}h) [m²/s²]", ".0f"),
     ]
-    for var_id, arr, lv, cmap_name, cbar_lbl, titulo in specs:
-        fig = plt.figure(figsize=(8.8, 6.3), dpi=120)
-        ax = plt.axes(projection=ccrs.PlateCarree())
-        desenhar_base(ax, lons, lats, hgt, lmask, relevo_cor=True)
+    for var_id, arr, lv, cmap_name, hdr, fmt_s in specs:
         cmap = plt.get_cmap(cmap_name)
         norm = BoundaryNorm(lv, cmap.N)
-        if np.nanmax(arr) >= lv[0]:
-            ax.contourf(lons, lats, arr, levels=lv, cmap=cmap, norm=norm, extend="max", transform=ccrs.PlateCarree(), zorder=2, alpha=0.88)
-        sm = ScalarMappable(cmap=cmap, norm=norm); sm.set_array([])
-        plt.colorbar(sm, ax=ax, shrink=0.82, pad=0.02, ticks=lv, extend="max").set_label(cbar_lbl)
-        ax.set_title(titulo, fontsize=9.3, fontweight="bold")
-        plt.tight_layout()
-        path = os.path.join(out_dir, "maps", var_id, f"f{idx:02d}.png")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        fig.savefig(path, bbox_inches="tight")
-        plt.close(fig)
+
+        def p_swath(ax, _arr=arr, _lv=lv, _cm=cmap, _nm=norm):
+            if np.nanmax(_arr) >= _lv[0]:
+                ax.contourf(lons, lats, _arr, levels=_lv, cmap=_cm, norm=_nm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+
+        render_sigma_map(
+            var_id, idx, out_dir, res_label, init_utc, dt_utc, dt_brt,
+            lons, lats, p_swath, cmap, norm, lv,
+            hdr, f"{np.nanmin(arr):{fmt_s}}", f"{np.nanmax(arr):{fmt_s}}"
+        )
     return idx
 
 
@@ -932,39 +1068,37 @@ def main():
         raise RuntimeError("Nenhum wrfout_d02_* encontrado!")
 
     for feat in (
-        cfeature.LAND.with_scale("10m"),
-        cfeature.OCEAN.with_scale("10m"),
+        cfeature.LAKES.with_scale("10m"),
         cfeature.COASTLINE.with_scale("10m"),
         cfeature.BORDERS.with_scale("10m"),
         cfeature.NaturalEarthFeature("cultural", "admin_1_states_provinces_lines", "10m", facecolor="none"),
     ):
         list(feat.geometries())
 
-    jobs = [(i, arqs[i], arqs[i - 1] if i > 0 else None, out_dir, res_label) for i in range(len(arqs))]
+    sl = slice(BORDA, -BORDA)
+    with Dataset(arqs[0]) as nc0:
+        nc0.set_auto_mask(False)
+        raw0 = b"".join(nc0.variables["Times"][0]).decode("utf-8").strip()
+        init_utc = datetime.strptime(raw0, "%Y-%m-%d_%H:%M:%S")
+        lats = np.asarray(nc0.variables["XLAT"][0, sl, sl], dtype=float)
+        lons = np.asarray(nc0.variables["XLONG"][0, sl, sl], dtype=float)
+
+    jobs = [(i, arqs[i], arqs[i - 1] if i > 0 else None, out_dir, res_label, init_utc) for i in range(len(arqs))]
     resultados = []
     with ProcessPoolExecutor(max_workers=4) as ex:
         for res in ex.map(processar_hora, jobs):
             resultados.append(res)
     resultados.sort(key=lambda x: x[0])
 
-    # Gerar mapas de Máximo Acumulado (Swath) para SCP, STP e UH 2-5 km
-    sl = slice(BORDA, -BORDA)
-    with Dataset(arqs[0]) as nc0:
-        nc0.set_auto_mask(False)
-        lats = np.asarray(nc0.variables["XLAT"][0, sl, sl], dtype=float)
-        lons = np.asarray(nc0.variables["XLONG"][0, sl, sl], dtype=float)
-        hgt = np.asarray(nc0.variables["HGT"][0, sl, sl], dtype=float)
-        lmask = np.asarray(nc0.variables["LANDMASK"][0, sl, sl], dtype=float)
-
     scp_run = np.zeros_like(resultados[0][4], dtype=np.float32)
     stp_run = np.zeros_like(resultados[0][5], dtype=np.float32)
     uh_run = np.zeros_like(resultados[0][6], dtype=np.float32)
     swath_jobs = []
-    for idx, utc_s, brt_s, mdata, scp_h, stp_h, uh_h in resultados:
+    for idx, dt_utc, dt_brt, mdata, scp_h, stp_h, uh_h in resultados:
         scp_run = np.maximum(scp_run, scp_h)
         stp_run = np.maximum(stp_run, stp_h)
         uh_run = np.maximum(uh_run, uh_h)
-        swath_jobs.append((idx, brt_s, scp_run.copy(), stp_run.copy(), uh_run.copy(), lons, lats, hgt, lmask, out_dir, res_label))
+        swath_jobs.append((idx, init_utc, dt_utc, dt_brt, scp_run.copy(), stp_run.copy(), uh_run.copy(), lons, lats, out_dir, res_label))
 
     with ProcessPoolExecutor(max_workers=4) as ex:
         list(ex.map(processar_swath_hora, swath_jobs))
@@ -973,7 +1107,9 @@ def main():
     meteograms = {cid: {"name": cname, "times": [], "t2": [], "td2": [], "wind": [], "rain1h": []} for cid, cname, _, _ in CIDADES_SONDAGEM}
     prev_rtot = {cid: None for cid, _, _, _ in CIDADES_SONDAGEM}
 
-    for idx, utc_s, brt_s, mdata, _, _, _ in resultados:
+    for idx, dt_utc, dt_brt, mdata, _, _, _ in resultados:
+        utc_s = dt_utc.strftime("%Y-%m-%d %H:%MZ")
+        brt_s = dt_brt.strftime("%d/%m %Hh BRT")
         steps_meta.append({"idx": idx, "code": f"f{idx:02d}", "utc": utc_s, "brt": brt_s, "has_sounding": (idx % 2 == 0)})
         for cid, _, _, _ in CIDADES_SONDAGEM:
             d = mdata[cid]
@@ -993,7 +1129,7 @@ def main():
         "steps": steps_meta,
         "cities": [{"id": cid, "name": cname} for cid, cname, _, _ in CIDADES_SONDAGEM],
         "variables": [
-            {"id": "radar", "name": "Radar Simulado (dBZ)"},
+            {"id": "radar", "name": "Refletividade (dBZ) + UH + Vento 10m"},
             {"id": "rain1h", "name": "Chuva Horária (mm/h)"},
             {"id": "rainacc", "name": "Chuva Acumulada (mm)"},
             {"id": "mlcape", "name": "MLCAPE 500+ J/kg (100 hPa)"},
