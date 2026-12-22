@@ -812,6 +812,61 @@ def gerar_sondagem(nc, iy, ix, cname, cid, idx, out_dir, res_label, dt_brt, dt_u
     fig.savefig(spath, bbox_inches="tight", facecolor=BG)
     plt.close(fig)
 
+
+# === Paleta Severa Profissional (cinza -> ciano -> verde -> amarelo -> laranja -> vermelho -> vinho -> roxo -> magenta -> rosa -> branco) ===
+def _build_severe_scale(ticks, sub=8):
+    from matplotlib.colors import LinearSegmentedColormap, ListedColormap, BoundaryNorm
+    stops = [
+        (0.00, "#cccccc"),
+        (0.07, "#828282"),
+        (0.11, "#626e75"),
+        (0.14, "#00d4ff"),
+        (0.18, "#00d98b"),
+        (0.23, "#30e61c"),
+        (0.30, "#f5f500"),
+        (0.38, "#ff9900"),
+        (0.47, "#e60000"),
+        (0.56, "#8c0000"),
+        (0.64, "#4f000e"),
+        (0.73, "#6e008f"),
+        (0.82, "#b800e6"),
+        (0.90, "#ff3df5"),
+        (0.96, "#ffadff"),
+        (1.00, "#ffffff"),
+    ]
+    base = LinearSegmentedColormap.from_list("severe_pro", stops, N=512)
+    n_seg = len(ticks) - 1
+    levels, colors = [], []
+    for i in range(n_seg):
+        a0, a1 = float(ticks[i]), float(ticks[i + 1])
+        for j in range(sub):
+            levels.append(a0 + (a1 - a0) * (j / sub))
+            pos = (i + (j + 0.5) / sub) / n_seg
+            colors.append(base(pos))
+    levels.append(float(ticks[-1]))
+    cmap = ListedColormap(colors)
+    cmap.set_over("#ffffff")
+    cmap.set_under("#cccccc")
+    norm = BoundaryNorm(levels, len(colors))
+    return levels, cmap, norm
+
+
+SCP_PRO_TICKS = [0.1, 0.5, 1, 2, 4, 6, 8, 12, 16, 20, 26, 32]
+SCP_PRO_LVLS, SCP_PRO_CMAP, SCP_PRO_NORM = _build_severe_scale(SCP_PRO_TICKS, sub=8)
+
+STP_PRO_TICKS = [0.1, 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10, 14]
+STP_PRO_LVLS, STP_PRO_CMAP, STP_PRO_NORM = _build_severe_scale(STP_PRO_TICKS, sub=8)
+
+UH_PRO_TICKS = [10, 20, 30, 45, 60, 80, 100, 130, 160, 200, 250, 320]
+UH_PRO_LVLS, UH_PRO_CMAP, UH_PRO_NORM = _build_severe_scale(UH_PRO_TICKS, sub=8)
+
+CAPE_PRO_TICKS = [250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4250, 5000]
+CAPE_PRO_LVLS, CAPE_PRO_CMAP, CAPE_PRO_NORM = _build_severe_scale(CAPE_PRO_TICKS, sub=8)
+
+UP_PRO_TICKS = [0.5, 1, 2, 4, 6, 8, 12, 16, 20, 25, 32, 40]
+UP_PRO_LVLS, UP_PRO_CMAP, UP_PRO_NORM = _build_severe_scale(UP_PRO_TICKS, sub=8)
+
+
 def processar_hora(args):
     idx, arq, arq_ant, out_dir, res_label, init_utc = args
     sl = slice(BORDA, -BORDA)
@@ -943,9 +998,9 @@ def processar_hora(args):
         save_var("rainacc", p_rainacc, RAINACC_CMAP, RAINACC_NORM, RAINACC_TICKS, "Chuva Acumulada [mm] e Vento 10m [km/h]", f"{np.nanmin(rain_tot):.1f}", f"{np.nanmax(rain_tot):.1f}")
 
         def p_mlcape(ax):
-            if np.nanmax(sev["mlcape"]) >= CAPE_TICKS[0]:
-                ax.contourf(lons, lats, sev["mlcape"], levels=CAPE_LVLS, cmap=CAPE_CMAP, norm=CAPE_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
-        save_var("mlcape", p_mlcape, CAPE_CMAP, CAPE_NORM, CAPE_TICKS, "MLCAPE 100 hPa [J/kg] e Vento 10m [km/h]", f"{np.nanmin(sev['mlcape']):.0f}", f"{np.nanmax(sev['mlcape']):.0f}")
+            if np.nanmax(sev["mlcape"]) >= CAPE_PRO_TICKS[0]:
+                ax.contourf(lons, lats, sev["mlcape"], levels=CAPE_PRO_LVLS, cmap=CAPE_PRO_CMAP, norm=CAPE_PRO_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("mlcape", p_mlcape, CAPE_PRO_CMAP, CAPE_PRO_NORM, CAPE_PRO_TICKS, "MLCAPE 100 hPa [J/kg] e Vento 10m [km/h]", f"{np.nanmin(sev['mlcape']):.0f}", f"{np.nanmax(sev['mlcape']):.0f}")
 
         shr_lv = [15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80]
         shr_cmap = plt.get_cmap("YlOrRd")
@@ -955,29 +1010,20 @@ def processar_hora(args):
                 ax.contourf(lons, lats, sev["shr6_kt"], levels=shr_lv, cmap=shr_cmap, norm=shr_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
         save_var("shear06", p_shear, shr_cmap, shr_norm, shr_lv, "Cisalhamento 0–6 km [kt] e Vento 10m [km/h]", f"{np.nanmin(sev['shr6_kt']):.0f}", f"{np.nanmax(sev['shr6_kt']):.0f}", barbs_on_top=True)
 
-        scp_lv = [0.5, 1, 2, 4, 6, 8, 10, 14, 18, 24]
-        scp_cmap = plt.get_cmap("inferno_r")
-        scp_norm = BoundaryNorm(scp_lv, scp_cmap.N)
         def p_scp(ax):
-            if np.nanmax(sev["scp"]) >= scp_lv[0]:
-                ax.contourf(lons, lats, sev["scp"], levels=scp_lv, cmap=scp_cmap, norm=scp_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
-        save_var("scp", p_scp, scp_cmap, scp_norm, scp_lv, "SCP Horário [HS] e Vento 10m [km/h]", f"{np.nanmin(sev['scp']):.1f}", f"{np.nanmax(sev['scp']):.1f}")
+            if np.nanmax(sev["scp"]) >= SCP_PRO_TICKS[0]:
+                ax.contourf(lons, lats, sev["scp"], levels=SCP_PRO_LVLS, cmap=SCP_PRO_CMAP, norm=SCP_PRO_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("scp", p_scp, SCP_PRO_CMAP, SCP_PRO_NORM, SCP_PRO_TICKS, "SCP Horário [HS] e Vento 10m [km/h]", f"{np.nanmin(sev['scp']):.1f}", f"{np.nanmax(sev['scp']):.1f}")
 
-        stp_lv = [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10]
-        stp_cmap = plt.get_cmap("magma_r")
-        stp_norm = BoundaryNorm(stp_lv, stp_cmap.N)
         def p_stp(ax):
-            if np.nanmax(sev["stp"]) >= stp_lv[0]:
-                ax.contourf(lons, lats, sev["stp"], levels=stp_lv, cmap=stp_cmap, norm=stp_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
-        save_var("stp", p_stp, stp_cmap, stp_norm, stp_lv, "STP Horário [HS] e Vento 10m [km/h]", f"{np.nanmin(sev['stp']):.2f}", f"{np.nanmax(sev['stp']):.2f}")
+            if np.nanmax(sev["stp"]) >= STP_PRO_TICKS[0]:
+                ax.contourf(lons, lats, sev["stp"], levels=STP_PRO_LVLS, cmap=STP_PRO_CMAP, norm=STP_PRO_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("stp", p_stp, STP_PRO_CMAP, STP_PRO_NORM, STP_PRO_TICKS, "STP Horário [HS] e Vento 10m [km/h]", f"{np.nanmin(sev['stp']):.2f}", f"{np.nanmax(sev['stp']):.2f}")
 
-        uh_lv = [15, 25, 40, 60, 80, 100, 150, 200, 300]
-        uh_cmap = plt.get_cmap("plasma_r")
-        uh_norm = BoundaryNorm(uh_lv, uh_cmap.N)
         def p_uh(ax):
-            if np.nanmax(uh_plot) >= uh_lv[0]:
-                ax.contourf(lons, lats, uh_plot, levels=uh_lv, cmap=uh_cmap, norm=uh_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
-        save_var("uh", p_uh, uh_cmap, uh_norm, uh_lv, f"|UH| 2–5 km Ciclônica [m²/s²]{tag_uh} e Vento 10m [km/h]", f"{np.nanmin(uh_plot):.0f}", f"{np.nanmax(uh_plot):.0f}")
+            if np.nanmax(uh_plot) >= UH_PRO_TICKS[0]:
+                ax.contourf(lons, lats, uh_plot, levels=UH_PRO_LVLS, cmap=UH_PRO_CMAP, norm=UH_PRO_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("uh", p_uh, UH_PRO_CMAP, UH_PRO_NORM, UH_PRO_TICKS, f"|UH| 2–5 km Ciclônica [m²/s²]{tag_uh} e Vento 10m [km/h]", f"{np.nanmin(uh_plot):.0f}", f"{np.nanmax(uh_plot):.0f}")
 
         t2_ticks = [4, 8, 12, 16, 20, 24, 28, 32, 36, 40]
         t2_lv = np.arange(4, 41, 1.0)
@@ -1002,13 +1048,10 @@ def processar_hora(args):
             ax.contourf(lons, lats, wspd, levels=w_lv, cmap=w_cmap, norm=w_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
         save_var("wind", p_wind, w_cmap, w_norm, w_lv, f"Vento 10m [km/h]{tag_wind}", f"{np.nanmin(wspd):.1f}", f"{np.nanmax(wspd):.1f}", barbs_on_top=True)
 
-        up_lv = [0.5, 1, 2, 4, 6, 8, 12, 16, 20, 25]
-        up_cmap = plt.get_cmap("magma_r")
-        up_norm = BoundaryNorm(up_lv, up_cmap.N)
         def p_updraft(ax):
-            if np.nanmax(wmax) >= up_lv[0]:
-                ax.contourf(lons, lats, wmax, levels=up_lv, cmap=up_cmap, norm=up_norm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
-        save_var("updraft", p_updraft, up_cmap, up_norm, up_lv, f"Corrente Ascendente Máx. [m/s]{tag_updraft} e Vento 10m [km/h]", f"{np.nanmin(wmax):.1f}", f"{np.nanmax(wmax):.1f}")
+            if np.nanmax(wmax) >= UP_PRO_TICKS[0]:
+                ax.contourf(lons, lats, wmax, levels=UP_PRO_LVLS, cmap=UP_PRO_CMAP, norm=UP_PRO_NORM, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
+        save_var("updraft", p_updraft, UP_PRO_CMAP, UP_PRO_NORM, UP_PRO_TICKS, f"Corrente Ascendente Máx. [m/s]{tag_updraft} e Vento 10m [km/h]", f"{np.nanmin(wmax):.1f}", f"{np.nanmax(wmax):.1f}")
 
         lats_full = np.asarray(nc.variables["XLAT"][0], dtype=float)
         lons_full = np.asarray(nc.variables["XLONG"][0], dtype=float)
@@ -1051,21 +1094,18 @@ def processar_hora(args):
 def processar_swath_hora(args):
     idx, init_utc, dt_utc, dt_brt, scp_acc, stp_acc, uh_acc, lons, lats, out_dir, res_label = args
     specs = [
-        ("scp_max", scp_acc, [0.5, 1, 2, 4, 6, 8, 10, 14, 18, 24], "inferno_r", f"SCP Máx. Acumulado / Swath (00–{idx:02d}h) [HS]", ".1f"),
-        ("stp_max", stp_acc, [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10], "magma_r", f"STP Máx. Acumulado / Swath (00–{idx:02d}h) [HS]", ".2f"),
-        ("uh_max", uh_acc, [15, 25, 40, 60, 80, 100, 150, 200, 300], "plasma_r", f"|UH| 2–5 km Máx. Acumulada / Swath (00–{idx:02d}h) [m²/s²]", ".0f"),
+        ("scp_max", scp_acc, SCP_PRO_TICKS, SCP_PRO_LVLS, SCP_PRO_CMAP, SCP_PRO_NORM, f"SCP Máx. Acumulado / Swath (00–{idx:02d}h) [HS]", ".1f"),
+        ("stp_max", stp_acc, STP_PRO_TICKS, STP_PRO_LVLS, STP_PRO_CMAP, STP_PRO_NORM, f"STP Máx. Acumulado / Swath (00–{idx:02d}h) [HS]", ".2f"),
+        ("uh_max", uh_acc, UH_PRO_TICKS, UH_PRO_LVLS, UH_PRO_CMAP, UH_PRO_NORM, f"|UH| 2–5 km Máx. Acumulada / Swath (00–{idx:02d}h) [m²/s²]", ".0f"),
     ]
-    for var_id, arr, lv, cmap_name, hdr, fmt_s in specs:
-        cmap = plt.get_cmap(cmap_name)
-        norm = BoundaryNorm(lv, cmap.N)
-
-        def p_swath(ax, _arr=arr, _lv=lv, _cm=cmap, _nm=norm):
-            if np.nanmax(_arr) >= _lv[0]:
+    for var_id, arr, ticks, lv, cmap, norm, hdr, fmt_s in specs:
+        def p_swath(ax, _arr=arr, _t0=ticks[0], _lv=lv, _cm=cmap, _nm=norm):
+            if np.nanmax(_arr) >= _t0:
                 ax.contourf(lons, lats, _arr, levels=_lv, cmap=_cm, norm=_nm, extend="max", transform=ccrs.PlateCarree(), zorder=3.0)
 
         render_sigma_map(
             var_id, idx, out_dir, res_label, init_utc, dt_utc, dt_brt,
-            lons, lats, p_swath, cmap, norm, lv,
+            lons, lats, p_swath, cmap, norm, ticks,
             hdr, f"{np.nanmin(arr):{fmt_s}}", f"{np.nanmax(arr):{fmt_s}}"
         )
     return idx
@@ -1219,7 +1259,7 @@ def main():
             {"id": "radar", "name": "Refletividade (dBZ) + UH + Vento 10m"},
             {"id": "rain1h", "name": "Chuva Horária (mm/h)"},
             {"id": "rainacc", "name": "Chuva Acumulada (mm)"},
-            {"id": "mlcape", "name": "MLCAPE 500+ J/kg (100 hPa)"},
+            {"id": "mlcape", "name": "MLCAPE 250+ J/kg (100 hPa)"},
             {"id": "shear06", "name": "Cisalhamento 0–6 km (kt)"},
             {"id": "scp", "name": "SCP — Horário (HS)"},
             {"id": "scp_max", "name": "SCP — Máx. Acumulado / Swath (HS)"},
